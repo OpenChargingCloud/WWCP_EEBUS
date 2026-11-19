@@ -122,7 +122,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       # WWCP_EEBUS_Adapter is part of the solution since WP-W1 and is built here with
       # everything else. What it is not is tested: no test touches it, so what this step

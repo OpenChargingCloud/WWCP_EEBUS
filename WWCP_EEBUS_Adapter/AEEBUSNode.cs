@@ -23,6 +23,9 @@ using org.GraphDefined.Vanaheimr.Illias;
 using org.GraphDefined.Vanaheimr.Hermod;
 using org.GraphDefined.Vanaheimr.Hermod.DNS;
 
+// Only this one type, not its namespace: that has a Request_Id of its own, which
+// would collide with the OverlayNetworking one this adapter means.
+using SignaturePolicy = cloud.charging.open.protocols.WWCP.SignaturePolicy;
 using cloud.charging.open.protocols.WWCP.OverlayNetworking;
 
 #endregion
