@@ -542,10 +542,10 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
         #region SPINEData_BeforeHandshakeCompleted_IsRefused()
 
         [Test]
-        public void SPINEData_BeforeHandshakeCompleted_IsRefused()
+        public async Task SPINEData_BeforeHandshakeCompleted_IsRefused()
         {
 
-            Assert.ThrowsAsync<InvalidOperationException>(
+            await Assert.ThrowsAsync<InvalidOperationException>(
                 async () => await client.SendSPINEDataAsync(new JObject())
             );
 
