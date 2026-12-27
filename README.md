@@ -40,7 +40,10 @@ It defines data structures and message exchanges between devices.
 
 The SHIP/SPINE/UseCases stack is standalone: it only builds on
 [Styx](https://github.com/Vanaheimr/Styx) and [Hermod](https://github.com/Vanaheimr/Hermod),
-which are expected as sibling checkouts. This keeps the protocol implementation
+which are expected as sibling checkouts, as is
+[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET), which Styx references.
+`WWCP_EEBUS_Adapter` additionally needs WWCP_Core, WWCP_POI and
+[COSE.NET](https://github.com/Vanaheimr/COSE.NET) beside it. This keeps the protocol implementation
 independently testable; the bridge into WWCP will be re-added later via the adapter project.
 
 Conformance and interoperability test suites for this stack (including simulations for the

@@ -29,6 +29,14 @@ jobs:
     name: Build and test (${{ matrix.leg }})
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
+    # Styx and COSE.NET both reference MetrologicalCBOR.NET, but by default not the same
+    # copy: Styx takes the sibling, COSE.NET the submodule below its own libs/. MSBuild reads
+    # environment variables as properties, and this one is where both of them look first.
+    # Relative on purpose: it resolves against the referencing project, which sits two levels
+    # down in either repository, and it avoids github.workspace, which names the path on the
+    # host and not the one inside the container.
+    env:
+      MetrologicalCBORProject: ../../MetrologicalCBOR.NET/MetrologicalCBOR/MetrologicalCBOR.csproj
     # One leg per platform this stack is expected to work on:
     #
     #  * Debian 13, because that is what it runs on in production. GitHub offers no Debian
@@ -119,6 +127,25 @@ jobs:
         with:
           repository: OpenChargingCloud/WWCP_POI
           path: WWCP_POI
+
+      # Two libraries which Styx carried inside itself until 2026-12-16 and which are
+      # repositories of their own since. Styx reaches for
+      # ..\..\MetrologicalCBOR.NET\MetrologicalCBOR\MetrologicalCBOR.csproj, and
+      # WWCP_CoreData for ..\..\COSE.NET\COSE\COSE.csproj — siblings again, so both belong
+      # in this layout. Unpinned like the rest.
+      #
+      # COSE.NET is checked out WITHOUT its own submodules on purpose: it carries a second
+      # MetrologicalCBOR.NET below its libs/, and MetrologicalCBORProject (see "env" above)
+      # points it at the one beside it instead.
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/MetrologicalCBOR.NET
+          path: MetrologicalCBOR.NET
+
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/COSE.NET
+          path: COSE.NET
 
       - uses: actions/setup-dotnet@v6
         with:

@@ -26,6 +26,9 @@ jobs:
     name: Full suite (${{ matrix.leg }})
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
+    # One MetrologicalCBOR.NET for Styx and COSE.NET alike. See ci.yml.
+    env:
+      MetrologicalCBORProject: ../../MetrologicalCBOR.NET/MetrologicalCBOR/MetrologicalCBOR.csproj
     # The same two-leg matrix as ci.yml: Debian 13 in a bare debian:13 container, and
     # Windows. See ci.yml for why it is exactly these two — in short: production parity
     # and its OpenSSL on one side, Schannel/CryptoAPI chain building under the SHIP mutual
@@ -87,6 +90,18 @@ jobs:
         with:
           repository: OpenChargingCloud/WWCP_POI
           path: WWCP_POI
+
+      # Split out of Styx on 2026-12-16; Styx and WWCP_CoreData reach for them as siblings.
+      # See ci.yml, also for why COSE.NET comes without its own submodules.
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/MetrologicalCBOR.NET
+          path: MetrologicalCBOR.NET
+
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/COSE.NET
+          path: COSE.NET
 
       - uses: actions/setup-dotnet@v6
         with:
