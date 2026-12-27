@@ -351,6 +351,12 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
                 if (Electrical is null)
                     continue;
 
+                // A voltage between two phases names both of them, each in an
+                // element of its own (MPC-041/4 to /6).
+                var pair = quantity.Phase is ElectricalConnectionPhaseNameType phase
+                               ? PhasePairs.Split(phase)
+                               : null;
+
                 parameters.Add(new ElectricalConnectionParameterDescriptionDataType {
                                    ElectricalConnectionId   = electricalConnectionId,
                                    ParameterId              = parameterIdOf[quantity],
@@ -359,11 +365,12 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
 
                                    // A total is measured across all the phases
                                    // this device has; a per-phase quantity names
-                                   // its phase.
-                                   AcMeasuredPhases         = quantity.Phase ?? AllPhases(),
-                                   AcMeasuredInReferenceTo  = quantity.Phase is not null
-                                                                  ? ElectricalConnectionPhaseNameType.Neutral
-                                                                  : null,
+                                   // its phase, and is measured against neutral
+                                   // unless it is measured against another phase.
+                                   AcMeasuredPhases         = pair?.Measured  ?? quantity.Phase ?? AllPhases(),
+                                   AcMeasuredInReferenceTo  = pair?.Reference ?? (quantity.Phase is not null
+                                                                                      ? ElectricalConnectionPhaseNameType.Neutral
+                                                                                      : null),
                                    AcMeasurementType        = ElectricalConnectionAcMeasurementTypeType.Real,
                                    AcMeasurementVariant     = ElectricalConnectionMeasurandVariantType.Rms,
                                    ScopeType                = quantity.Scope
@@ -414,7 +421,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
 
             => Phases.Count switch {
                    3  => ElectricalConnectionPhaseNameType.Abc,
-                   2  => ElectricalConnectionPhaseNameType.Ab,
+                   2  => PhasePairs.Between(Phases[0], Phases[1]) ?? ElectricalConnectionPhaseNameType.None,
                    1  => Phases[0],
                    _  => ElectricalConnectionPhaseNameType.None
                };

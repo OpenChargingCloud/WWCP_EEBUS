@@ -43,8 +43,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
     /// This is what an electric vehicle in the field actually is. EVCC says what
     /// it is, EVCEM says what is going into it, EVSOC says how full it is and
     /// OPEV curtails it - all on the same EV entity, because SPINE allows at
-    /// most one feature of a given feature type and role per entity (1.3.0,
-    /// Table 21). Three of the four write to the same electrical connection
+    /// most one feature of a given feature type per entity (1.3.0, Table 21). Three of the four write to the same electrical connection
     /// feature and two to the same measurement feature.
     ///
     /// ADR 0006 is about exactly this, and each of these tests exists because
@@ -148,13 +147,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
         public void OneEntityHasOneFeatureOfEachType()
         {
 
-            var servers = evEntity.Features.Where(feature => feature.Role == RoleType.Server).ToList();
-
             Assert.Multiple(() => {
 
-                foreach (var group in servers.GroupBy(feature => feature.FeatureType))
+                foreach (var group in evEntity.Features.GroupBy(feature => feature.FeatureType))
                     Assert.That(group.Count(), Is.EqualTo(1),
-                                $"The EV entity has {group.Count()} {group.Key} server features.");
+                                $"The EV entity has {group.Count()} {group.Key} features.");
 
                 Assert.That(commissioned.Electrical, Is.SameAs(measured.Electrical));
                 Assert.That(measured.Electrical,     Is.SameAs(charged.Capacity));

@@ -139,8 +139,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
                 Assert.That(station.Entity.Feature(FeatureTypeType.Bill, RoleType.Server), Is.Not.Null);
                 Assert.That(station.Entity.Feature(FeatureTypeType.Bill, RoleType.Client), Is.Null);
 
-                Assert.That(broker.Entity.Feature(FeatureTypeType.Bill, RoleType.Client),  Is.Not.Null);
-                Assert.That(broker.Entity.Feature(FeatureTypeType.Bill, RoleType.Server),  Is.Null);
+                // Of no particular type, as every client feature of this stack.
+                Assert.That(broker.Entity.Feature(FeatureTypeType.Generic, RoleType.Client), Is.Not.Null);
+                Assert.That(broker.Entity.Feature(FeatureTypeType.Bill,    RoleType.Server), Is.Null);
 
                 Assert.That(station.Bill.FunctionData(EVChargingSummary.BillListData)?.Operations.CanWrite,
                             Is.True,

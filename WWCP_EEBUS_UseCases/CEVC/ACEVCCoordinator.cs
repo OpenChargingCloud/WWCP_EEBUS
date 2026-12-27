@@ -61,11 +61,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.CEVC
         /// <param name="Entity">The entity which coordinates.</param>
         /// <param name="Actor">Which actor of the use case it plays.</param>
         /// <param name="Scenarios">Which scenarios it supports.</param>
-        /// <param name="ClientFeatures">Which of the car's features it reads and writes.</param>
         protected ACEVCCoordinator(SPINELocalEntity              Entity,
                                    String                        Actor,
-                                   IEnumerable<UseCaseScenario>  Scenarios,
-                                   IEnumerable<FeatureTypeType>  ClientFeatures)
+                                   IEnumerable<UseCaseScenario>  Scenarios)
 
             : base(Entity,
                    Actor,
@@ -78,9 +76,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.CEVC
 
         {
 
-            foreach (var featureType in ClientFeatures)
-                if (Entity.Feature(featureType, RoleType.Client) is null)
-                    Entity.AddFeature(featureType, RoleType.Client);
+            // What it reads and writes at the car.
+            ClientFeature();
 
             // Shared with whatever else on this entity hosts a diagnosis: an
             // energy manager which is the energy guard of the coordinated
@@ -274,11 +271,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.CEVC
         #region (override) Feature()
 
         /// <summary>
-        /// The use case is announced at the time series client feature.
+        /// The use case is announced at the client feature.
         /// </summary>
         protected override SPINEFeature Feature()
 
-            => Entity.Feature(FeatureTypeType.TimeSeries, RoleType.Client) ?? Diagnosis;
+            => ClientFeature();
 
         #endregion
 

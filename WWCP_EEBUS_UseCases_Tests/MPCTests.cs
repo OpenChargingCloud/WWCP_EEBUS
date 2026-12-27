@@ -311,6 +311,166 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
 
         #endregion
 
+        #region AVoltageBetweenTwoPhasesIsNotTheVoltageOfOneOfThem()
+
+        /// <summary>
+        /// The voltage between phase C and phase A, the way MPC writes it down:
+        /// acMeasuredPhases "c", acMeasuredInReferenceTo "a" ([MPC-041/6]).
+        ///
+        /// Whoever reads only the first of the two elements finds a second
+        /// "voltage of phase C" which is 400 volts, and whichever of the two
+        /// comes first in the list wins.
+        /// </summary>
+        [Test]
+        public async Task AVoltageBetweenTwoPhasesIsNotTheVoltageOfOneOfThem()
+        {
+
+            await unit.Set(MonitoringOfPowerConsumption.Voltage(C), 230);
+
+            // Somebody else's meter: it puts the voltage between C and A first.
+            const UInt32 foreignId = 4711;
+
+            var descriptions = unit.Measurement.DataCopy<MeasurementDescriptionListDataType>(MonitoringOfPowerConsumption.MeasurementDescriptionListData)!;
+            var parameters   = unit.Electrical!.DataCopy<ElectricalConnectionParameterDescriptionListDataType>(Monitoring.MonitoringFunctions.ParameterDescriptionListData)!;
+            var values       = unit.Measurement.DataCopy<MeasurementListDataType>(MonitoringOfPowerConsumption.MeasurementListData)!;
+
+            descriptions.MeasurementDescriptionData!.Insert(0, new MeasurementDescriptionDataType {
+                                                                   MeasurementId    = foreignId,
+                                                                   MeasurementType  = MeasurementTypeType.Voltage,
+                                                                   CommodityType    = CommodityTypeType.Electricity,
+                                                                   Unit             = UnitOfMeasurementType.V,
+                                                                   ScopeType        = ScopeTypeType.AcVoltage
+                                                               });
+
+            parameters.ElectricalConnectionParameterDescriptionData!.Insert(0, new ElectricalConnectionParameterDescriptionDataType {
+                                                                                   ElectricalConnectionId   = 0,
+                                                                                   ParameterId              = foreignId,
+                                                                                   MeasurementId            = foreignId,
+                                                                                   AcMeasuredPhases         = C,
+                                                                                   AcMeasuredInReferenceTo  = A
+                                                                               });
+
+            values.MeasurementData!.Insert(0, new MeasurementDataType {
+                                                  MeasurementId  = foreignId,
+                                                  ValueType      = MeasurementValueTypeType.Value,
+                                                  Value          = ScaledNumberType.FromValue(400)
+                                              });
+
+            await unit.Measurement.SetData(MonitoringOfPowerConsumption.MeasurementDescriptionListData, descriptions);
+            await unit.Electrical. SetData(Monitoring.MonitoringFunctions.ParameterDescriptionListData,            parameters);
+            await unit.Measurement.SetData(MonitoringOfPowerConsumption.MeasurementListData,            values);
+
+            await appliance.Subscribe(MU);
+
+            Assert.Multiple(() => {
+
+                Assert.That(appliance.Read(MU, MonitoringOfPowerConsumption.Voltage(C))?.Value,
+                            Is.EqualTo(230),
+                            "The voltage between two phases was read as the voltage of one of them.");
+
+                Assert.That(appliance.Read(MU, MonitoringOfPowerConsumption.Voltage(ElectricalConnectionPhaseNameType.Ac))?.Value,
+                            Is.EqualTo(400));
+
+            });
+
+        }
+
+        #endregion
+
+        #region AMeterWhichMeasuresBetweenPhasesNamesBothOfThem()
+
+        /// <summary>
+        /// The other direction: what this stack writes. Three voltages against
+        /// neutral and three between the phases, and the last of them is c in
+        /// reference to a ([MPC-041/4] to [MPC-041/6]).
+        /// </summary>
+        [Test]
+        public async Task AMeterWhichMeasuresBetweenPhasesNamesBothOfThem()
+        {
+
+            var hems   = new SPINELocalDevice("d:_i:19667_HEMS",  DeviceTypeType.EnergyManagementSystem, TimeProvider: time);
+            var meter  = new SPINELocalDevice("d:_i:19667_Meter", DeviceTypeType.SubMeter,               TimeProvider: time);
+
+            appliance  = new MPCMonitoringAppliance(hems. AddEntity(EntityTypeType.CEM));
+            unit       = new MPCMonitoredUnit      (meter.AddEntity(EntityTypeType.SubMeterElectricity),
+                                                    Voltage:               true,
+                                                    VoltageBetweenPhases:  true);
+
+            wire       = new SPINELoopback(hems, meter);
+
+            await appliance.Register();
+            await unit.     Register();
+            await Discover();
+            await appliance.Subscribe(MU);
+
+            (ElectricalConnectionPhaseNameType Phase, Decimal Value)[] voltages = [
+                (A,                                    230),
+                (B,                                    231),
+                (C,                                    232),
+                (ElectricalConnectionPhaseNameType.Ab, 400),
+                (ElectricalConnectionPhaseNameType.Bc, 401),
+                (ElectricalConnectionPhaseNameType.Ac, 402)
+            ];
+
+            await unit.Set(voltages.Select(voltage => (MonitoringOfPowerConsumption.Voltage(voltage.Phase), voltage.Value)));
+
+            var parameters = unit.Electrical!.
+                                 DataCopy<ElectricalConnectionParameterDescriptionListDataType>(Monitoring.MonitoringFunctions.ParameterDescriptionListData)!.
+                                 ElectricalConnectionParameterDescriptionData!.
+                                 Where (parameter => parameter.ScopeType == ScopeTypeType.AcVoltage).
+                                 Select(parameter => $"{parameter.AcMeasuredPhases}-{parameter.AcMeasuredInReferenceTo}");
+
+            Assert.Multiple(() => {
+
+                Assert.That(parameters, Is.EquivalentTo(new[] { "a-neutral", "b-neutral", "c-neutral", "a-b", "b-c", "c-a" }));
+
+                foreach (var (phase, value) in voltages)
+                    Assert.That(appliance.Read(MU, MonitoringOfPowerConsumption.Voltage(phase))?.Value,
+                                Is.EqualTo(value),
+                                $"The voltage \"{phase}\" is not the one which was measured.");
+
+            });
+
+        }
+
+        #endregion
+
+        #region AMeterOnTwoPhasesHasOneVoltageBetweenThem()
+
+        /// <summary>
+        /// Two phases make one pair, and it is the pair of those two - as is the
+        /// name of the total across them.
+        /// </summary>
+        [Test]
+        public void AMeterOnTwoPhasesHasOneVoltageBetweenThem()
+        {
+
+            var meter    = new SPINELocalDevice("d:_i:19667_Meter3", DeviceTypeType.SubMeter, TimeProvider: time);
+
+            var twoPhase = new MPCMonitoredUnit(meter.AddEntity(EntityTypeType.SubMeterElectricity),
+                                                Phases:                [ A, C ],
+                                                VoltageBetweenPhases:  true);
+
+            var total    = twoPhase.Electrical!.
+                               DataCopy<ElectricalConnectionParameterDescriptionListDataType>(Monitoring.MonitoringFunctions.ParameterDescriptionListData)!.
+                               ElectricalConnectionParameterDescriptionData!.
+                               Single(parameter => parameter.ScopeType == ScopeTypeType.AcPowerTotal);
+
+            Assert.Multiple(() => {
+
+                Assert.That(twoPhase.Quantities.Keys, Is.EquivalentTo(new[] {
+                                                          MonitoringOfPowerConsumption.PowerTotal,
+                                                          MonitoringOfPowerConsumption.Voltage(ElectricalConnectionPhaseNameType.Ac)
+                                                      }));
+
+                Assert.That(total.AcMeasuredPhases, Is.EqualTo(ElectricalConnectionPhaseNameType.Ac));
+
+            });
+
+        }
+
+        #endregion
+
         #region EveryReadingCarriesTheTimeItWasMeasured()
 
         /// <summary>

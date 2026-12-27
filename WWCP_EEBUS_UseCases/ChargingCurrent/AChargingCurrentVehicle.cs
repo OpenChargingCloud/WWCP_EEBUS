@@ -88,7 +88,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.ChargingCurrent
         public SPINELocalFeature       Electrical     { get; }
 
         /// <summary>
-        /// The device diagnosis client feature, with which it watches the other
+        /// The client feature, with which it watches the diagnosis of the other
         /// side.
         /// </summary>
         public SPINELocalFeature       Diagnosis      { get; }
@@ -297,10 +297,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.ChargingCurrent
 
             #endregion
 
-            #region The device diagnosis client: watching the other side (scenarios 2 and 3)
+            #region The client: watching the diagnosis of the other side (scenarios 2 and 3)
 
-            Diagnosis = Entity.Feature(FeatureTypeType.DeviceDiagnosis, RoleType.Client)
-                            ?? Entity.AddFeature(FeatureTypeType.DeviceDiagnosis, RoleType.Client);
+            Diagnosis = ClientFeature();
 
             Device.Events.Subscribe<SPINEDataChanged>(Watch, SPINEEventLevel.Core);
 

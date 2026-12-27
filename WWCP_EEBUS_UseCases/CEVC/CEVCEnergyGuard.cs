@@ -61,8 +61,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.CEVC
 
             : base(Entity,
                    UseCaseActors.EnergyGuard,
-                   CoordinatedEVCharging.EnergyGuardScenarios(),
-                   [ FeatureTypeType.TimeSeries ])
+                   CoordinatedEVCharging.EnergyGuardScenarios())
 
         {
 

@@ -79,11 +79,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
 
             this.Profile = Profile;
 
-            // Whatever any of the supported scenarios needs at the other side,
-            // this side needs a client feature for.
-            foreach (var featureType in this.Scenarios.SelectMany(scenario => scenario.ServerFeatures).Distinct())
-                if (Entity.Feature(featureType, RoleType.Client) is null)
-                    Entity.AddFeature(featureType, RoleType.Client);
+            ClientFeature();
 
         }
 
@@ -116,8 +112,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
         public UseCaseFeature? ElectricalOf(SPINERemoteEntity Partner)
 
             => Profile.ElectricalParameters &&
-               Partner.Feature(FeatureTypeType.ElectricalConnection, RoleType.Server) is not null &&
-               Entity. Feature(FeatureTypeType.ElectricalConnection, RoleType.Client) is not null
+               Needs(FeatureTypeType.ElectricalConnection) &&
+               Partner.Feature(FeatureTypeType.ElectricalConnection, RoleType.Server) is not null
 
                    ? new (FeatureTypeType.ElectricalConnection, Entity, Partner)
                    : null;
@@ -196,16 +192,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
                     description.ScopeType        is not ScopeTypeType          scope)
                     continue;
 
-                var phase = parameters.FirstOrDefault(parameter => parameter.MeasurementId == measurementId)?.
-                                AcMeasuredPhases;
-
-                // A "phase" which names several of them is a total rather than a
-                // phase: "abc" is the sum, not a wire.
-                if (phase is not null &&
-                    phase != ElectricalConnectionPhaseNameType.A &&
-                    phase != ElectricalConnectionPhaseNameType.B &&
-                    phase != ElectricalConnectionPhaseNameType.C)
-                    phase = null;
+                var phase = PhaseOf(parameters.FirstOrDefault(parameter => parameter.MeasurementId == measurementId),
+                                    scope);
 
                 quantities[measurementId] = new MonitoringQuantity(Profile.ScenarioOf(scope),
                                                                    type,
@@ -216,6 +204,43 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
             }
 
             return quantities;
+
+        }
+
+
+        /// <summary>
+        /// Which phase a measurement is on, or which two it is between - or null
+        /// when it is a total.
+        ///
+        /// Both elements have to be read. "acMeasuredPhases" alone makes the 400
+        /// volts between phase C and phase A a second voltage of phase C.
+        /// </summary>
+        /// <param name="Parameter">The electrical connection parameter description of the measurement.</param>
+        /// <param name="Scope">What it is a measurement of.</param>
+        private static ElectricalConnectionPhaseNameType? PhaseOf(ElectricalConnectionParameterDescriptionDataType?  Parameter,
+                                                                  ScopeTypeType                                      Scope)
+        {
+
+            if (Parameter?.AcMeasuredPhases is not ElectricalConnectionPhaseNameType phase)
+                return null;
+
+            if (Parameter.AcMeasuredInReferenceTo is ElectricalConnectionPhaseNameType reference &&
+                PhasePairs.Between(phase, reference)  is ElectricalConnectionPhaseNameType pair)
+                return pair;
+
+            if (phase == ElectricalConnectionPhaseNameType.A ||
+                phase == ElectricalConnectionPhaseNameType.B ||
+                phase == ElectricalConnectionPhaseNameType.C)
+                return phase;
+
+            // A "phase" which names several of them is a total rather than a
+            // phase: "abc" is the sum, not a wire. Voltages are the exception,
+            // because there is no sum of voltages: a device which writes "ac"
+            // into the one element and leaves the other out can only mean the
+            // voltage between the two.
+            return Scope == ScopeTypeType.AcVoltage && PhasePairs.Split(phase) is not null
+                       ? phase
+                       : null;
 
         }
 
@@ -287,12 +312,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
         #region (override) Feature()
 
         /// <summary>
-        /// The use case is announced at the measurement client feature.
+        /// The use case is announced at the client feature.
         /// </summary>
         protected override SPINEFeature Feature()
 
-            => Entity.Feature(FeatureTypeType.Measurement, RoleType.Client)
-                   ?? Entity.Features.First();
+            => ClientFeature();
 
         #endregion
 

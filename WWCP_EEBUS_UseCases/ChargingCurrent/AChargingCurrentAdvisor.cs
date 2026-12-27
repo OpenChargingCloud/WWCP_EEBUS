@@ -89,12 +89,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.ChargingCurrent
 
             this.Profile = Profile;
 
-            foreach (var featureType in new[] {
-                         FeatureTypeType.LoadControl,
-                         FeatureTypeType.ElectricalConnection
-                     })
-                if (Entity.Feature(featureType, RoleType.Client) is null)
-                    Entity.AddFeature(featureType, RoleType.Client);
+            // What it reads and writes at the EV.
+            ClientFeature();
 
             // Shared with whatever else on this entity hosts a diagnosis: a
             // customer energy manager running both charging current use cases
@@ -340,11 +336,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.ChargingCurrent
         #region (override) Feature()
 
         /// <summary>
-        /// The use case is announced at the load control client feature.
+        /// The use case is announced at the client feature.
         /// </summary>
         protected override SPINEFeature Feature()
 
-            => Entity.Feature(FeatureTypeType.LoadControl, RoleType.Client) ?? Diagnosis;
+            => ClientFeature();
 
         #endregion
 

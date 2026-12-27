@@ -75,11 +75,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Commissioning
 
             this.Profile = Profile;
 
-            // Whatever any of the supported scenarios needs at the other side,
-            // this side needs a client feature for.
-            foreach (var featureType in this.Scenarios.SelectMany(scenario => scenario.ServerFeatures).Distinct())
-                if (Entity.Feature(featureType, RoleType.Client) is null)
-                    Entity.AddFeature(featureType, RoleType.Client);
+            ClientFeature();
 
         }
 
@@ -109,8 +105,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Commissioning
 
 
         /// <summary>
-        /// One of our client features paired with a partner's server feature,
-        /// where both sides have it.
+        /// Our client feature paired with a partner's server feature, where one
+        /// of our scenarios needs it and the partner has it.
         ///
         /// Null rather than an exception: a device may support one scenario of a
         /// commissioning use case and not the other, and asking a charging
@@ -120,7 +116,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Commissioning
         protected UseCaseFeature? Pair(FeatureTypeType    FeatureType,
                                        SPINERemoteEntity  Partner)
 
-            => Entity. Feature(FeatureType, RoleType.Client) is not null &&
+            => Needs(FeatureType) &&
                Partner.Feature(FeatureType, RoleType.Server) is not null
 
                    ? new (FeatureType, Entity, Partner)
@@ -210,14 +206,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Commissioning
         #region (override) Feature()
 
         /// <summary>
-        /// The use case is announced at whichever client feature this appliance
-        /// has.
+        /// The use case is announced at the client feature.
         /// </summary>
         protected override SPINEFeature Feature()
 
-            => Entity.Feature(FeatureTypeType.DeviceClassification, RoleType.Client)
-                   ?? Entity.Feature(FeatureTypeType.DeviceDiagnosis, RoleType.Client)
-                   ?? base.Feature();
+            => ClientFeature();
 
         #endregion
 

@@ -147,7 +147,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.MGCP
         public static MonitoringQuantity Current(ElectricalConnectionPhaseNameType Phase)
             => new (ScenarioCurrent, MeasurementTypeType.Current, UnitOfMeasurementType.A, ScopeTypeType.AcCurrent, Phase);
 
-        /// <summary>The voltage of one phase, in volts (scenario 6).</summary>
+        /// <summary>The voltage of one phase, or between two of them ("ab", "bc", "ac"), in volts (scenario 6).</summary>
         public static MonitoringQuantity Voltage(ElectricalConnectionPhaseNameType Phase)
             => new (ScenarioVoltage, MeasurementTypeType.Voltage, UnitOfMeasurementType.V, ScopeTypeType.AcVoltage, Phase);
 

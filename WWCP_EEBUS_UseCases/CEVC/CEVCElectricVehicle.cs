@@ -69,8 +69,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.CEVC
         public SPINELocalFeature?  IncentiveTable  { get; }
 
         /// <summary>
-        /// The device diagnosis client feature, with which it watches the energy
-        /// guard and the energy broker (scenarios 5 to 8).
+        /// The client feature, with which it watches the energy guard and the
+        /// energy broker (scenarios 5 to 8).
         /// </summary>
         public SPINELocalFeature   Diagnosis       { get; }
 
@@ -218,10 +218,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.CEVC
 
             #endregion
 
-            #region The device diagnosis client: watching both partners (scenarios 5 to 8)
+            #region The client: watching the diagnosis of both partners (scenarios 5 to 8)
 
-            Diagnosis = Entity.Feature(FeatureTypeType.DeviceDiagnosis, RoleType.Client)
-                            ?? Entity.AddFeature(FeatureTypeType.DeviceDiagnosis, RoleType.Client);
+            Diagnosis = ClientFeature();
 
             #endregion
 

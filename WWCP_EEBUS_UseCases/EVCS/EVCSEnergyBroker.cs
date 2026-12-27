@@ -74,8 +74,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.EVCS
 
         {
 
-            if (Entity.Feature(FeatureTypeType.Bill, RoleType.Client) is null)
-                Entity.AddFeature(FeatureTypeType.Bill, RoleType.Client);
+            ClientFeature();
 
             Device.Events.Subscribe<SPINEDataChanged>(Watch, SPINEEventLevel.Core);
 
@@ -228,12 +227,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.EVCS
         #region (override) Feature()
 
         /// <summary>
-        /// The use case is announced at the bill client feature.
+        /// The use case is announced at the client feature.
         /// </summary>
         protected override SPINEFeature Feature()
 
-            => Entity.Feature(FeatureTypeType.Bill, RoleType.Client)
-                   ?? base.Feature();
+            => ClientFeature();
 
         #endregion
 

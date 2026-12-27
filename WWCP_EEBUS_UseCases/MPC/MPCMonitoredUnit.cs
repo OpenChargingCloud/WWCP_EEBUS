@@ -53,17 +53,19 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.MPC
         /// <param name="Current">Whether it measures current (scenario 3).</param>
         /// <param name="Voltage">Whether it measures voltage (scenario 4).</param>
         /// <param name="Frequency">Whether it measures the grid frequency (scenario 5).</param>
+        /// <param name="VoltageBetweenPhases">Whether it measures the voltage between each two of its phases (scenario 4), with or without measuring it against neutral.</param>
         public MPCMonitoredUnit(SPINELocalEntity                                 Entity,
-                                IEnumerable<ElectricalConnectionPhaseNameType>?  Phases          = null,
-                                Boolean                                          PowerPerPhase   = false,
-                                Boolean                                          Energy          = false,
-                                Boolean                                          Current         = false,
-                                Boolean                                          Voltage         = false,
-                                Boolean                                          Frequency       = false)
+                                IEnumerable<ElectricalConnectionPhaseNameType>?  Phases                 = null,
+                                Boolean                                          PowerPerPhase          = false,
+                                Boolean                                          Energy                 = false,
+                                Boolean                                          Current                = false,
+                                Boolean                                          Voltage                = false,
+                                Boolean                                          Frequency              = false,
+                                Boolean                                          VoltageBetweenPhases   = false)
 
             : base(Entity,
                    MonitoringOfPowerConsumption.Profile,
-                   Measures(Phases, PowerPerPhase, Energy, Current, Voltage, Frequency),
+                   Measures(Phases, PowerPerPhase, Energy, Current, Voltage, Frequency, VoltageBetweenPhases),
                    Phases)
 
         { }
@@ -77,7 +79,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.MPC
                                                                 Boolean                                          Energy,
                                                                 Boolean                                          Current,
                                                                 Boolean                                          Voltage,
-                                                                Boolean                                          Frequency)
+                                                                Boolean                                          Frequency,
+                                                                Boolean                                          VoltageBetweenPhases)
         {
 
             var phases      = Phases ?? [ ElectricalConnectionPhaseNameType.A,
@@ -102,6 +105,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.MPC
 
             if (Voltage)
                 quantities.AddRange(phases.Select(MonitoringOfPowerConsumption.Voltage));
+
+            if (VoltageBetweenPhases)
+                quantities.AddRange(PhasePairs.Among(phases).Select(MonitoringOfPowerConsumption.Voltage));
 
             if (Frequency)
                 quantities.Add(MonitoringOfPowerConsumption.Frequency);

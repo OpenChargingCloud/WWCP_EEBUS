@@ -385,6 +385,43 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases
         #endregion
 
 
+        #region (protected) ClientFeature() / Needs(FeatureType)
+
+        /// <summary>
+        /// The one feature through which this entity acts as a client - added
+        /// when it is not there yet, and shared with every other use case on
+        /// the same entity.
+        ///
+        /// It is of the type "Generic", whatever it reads and writes. "Each
+        /// featureType SHALL occur at most once per Entity" (SPINE Protocol and
+        /// Resource Guidelines 1.0.0, section 3.4), and that rule does not ask
+        /// for the role: a device diagnosis client which watches a heartbeat
+        /// next to a device diagnosis server which offers one is the same
+        /// feature type twice. Server features cannot give way, because their
+        /// type is how a partner finds them. A client feature can, because all a
+        /// partner ever needs of it is its address - and the SPINE resource
+        /// specification 1.3.0, section 4.3.11, prefers "Generic" for clients
+        /// anyway.
+        /// </summary>
+        protected SPINELocalFeature ClientFeature()
+
+            => Entity.Feature(FeatureTypeType.Generic, RoleType.Client)
+                   ?? Entity.AddFeature(FeatureTypeType.Generic, RoleType.Client);
+
+
+        /// <summary>
+        /// Whether any scenario this implementation supports needs the given
+        /// server feature at the partner.
+        ///
+        /// The client feature cannot answer that: there is one for everything.
+        /// </summary>
+        /// <param name="FeatureType">Which kind of server feature.</param>
+        protected Boolean Needs(FeatureTypeType FeatureType)
+
+            => Scenarios.Any(scenario => scenario.ServerFeatures.Contains(FeatureType));
+
+        #endregion
+
         #region Feature()
 
         /// <summary>

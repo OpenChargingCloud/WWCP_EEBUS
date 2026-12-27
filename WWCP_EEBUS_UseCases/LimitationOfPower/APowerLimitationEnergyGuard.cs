@@ -102,16 +102,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
 
             this.Profile = Profile;
 
-            // The client features: everything it reads from and writes to the
-            // controllable system.
-            foreach (var featureType in new[] {
-                         FeatureTypeType.LoadControl,
-                         FeatureTypeType.DeviceConfiguration,
-                         FeatureTypeType.ElectricalConnection,
-                         FeatureTypeType.DeviceDiagnosis
-                     })
-                if (Entity.Feature(featureType, RoleType.Client) is null)
-                    Entity.AddFeature(featureType, RoleType.Client);
+            // The client feature: everything it reads from and writes to the
+            // controllable system, the heartbeat of that system included.
+            ClientFeature();
 
             // The one server feature: its own heartbeat.
             Diagnosis = Entity.Feature(FeatureTypeType.DeviceDiagnosis, RoleType.Server)
@@ -542,12 +535,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         #region (override) Feature()
 
         /// <summary>
-        /// The use case is announced at the load control client feature, which
-        /// is the one it is about.
+        /// The use case is announced at the client feature.
         /// </summary>
         protected override SPINEFeature Feature()
 
-            => Entity.Feature(FeatureTypeType.LoadControl, RoleType.Client) ?? Diagnosis;
+            => ClientFeature();
 
         #endregion
 

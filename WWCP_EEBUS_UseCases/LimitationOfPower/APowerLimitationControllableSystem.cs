@@ -78,8 +78,10 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         public SPINELocalFeature   Configuration   { get; }
 
         /// <summary>
-        /// The device diagnosis client feature, which watches the heartbeat of
-        /// the energy guard.
+        /// The client feature, which watches the heartbeat of the energy guard.
+        ///
+        /// Of the type "Generic" rather than "DeviceDiagnosis", because that type
+        /// is taken by <see cref="HeartbeatServer"/> on the same entity.
         /// </summary>
         public SPINELocalFeature   Diagnosis       { get; }
 
@@ -362,9 +364,14 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
             // "deviceDiagnosisHeartbeatData" among the server data of the
             // controllable system as well - so it offers a heartbeat of its own
             // - while the client feature is the one which watches the energy
-            // guard's. The note under the table ("at maximum one Feature with
-            // the Feature Type in the Entity") sits in the server section and is
-            // read per role; the certified Go implementation does the same.
+            // guard's.
+            //
+            // But not both under the same feature type. This used to read the
+            // note under the table ("at maximum one Feature with the Feature Type
+            // in the Entity") per role, because the certified Go implementation
+            // did the same. An EEBUS certification then flagged it there, and
+            // section 3.4 of the SPINE Protocol and Resource Guidelines indeed
+            // knows no exception for the role.
             HeartbeatServer = Entity.Feature(FeatureTypeType.DeviceDiagnosis, RoleType.Server)
                                   ?? Entity.AddFeature(FeatureTypeType.DeviceDiagnosis, RoleType.Server);
 
@@ -372,8 +379,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
 
             Heartbeat = new SPINEHeartbeat(HeartbeatServer);
 
-            Diagnosis = Entity.Feature(FeatureTypeType.DeviceDiagnosis, RoleType.Client)
-                            ?? Entity.AddFeature(FeatureTypeType.DeviceDiagnosis, RoleType.Client);
+            Diagnosis = ClientFeature();
 
             // Every heartbeat of the energy guard keeps us out of the failsafe
             // state, and the state machine is the one which counts them.

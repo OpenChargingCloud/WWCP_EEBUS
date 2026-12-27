@@ -109,8 +109,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases
 
             this.FeatureType  = FeatureType;
 
-            // A device may serve several feature types from one generic client
-            // feature; SPINE allows that and devices do it.
+            // The use cases of this stack act through one generic client feature
+            // per entity (see AUseCase.ClientFeature). An entity which was given
+            // a client feature of a particular type uses that one instead.
             this.Local        = LocalEntity.Feature(FeatureType,               RoleType.Client)
                                     ?? LocalEntity.Feature(FeatureTypeType.Generic, RoleType.Client)
                                     ?? throw new ArgumentException($"The entity {LocalEntity.Address} has no {FeatureType} client feature.",

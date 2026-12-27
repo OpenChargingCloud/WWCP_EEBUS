@@ -38,7 +38,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
     /// <param name="Type">Which kind of quantity it is.</param>
     /// <param name="Unit">In which unit it is measured.</param>
     /// <param name="Scope">What exactly it is a measurement of.</param>
-    /// <param name="Phase">Which phase it is on, where it is on one.</param>
+    /// <param name="Phase">Which phase it is on, where it is on one - or which two it is between, as "ab", "bc" or "ac".</param>
     public sealed record MonitoringQuantity(UInt32                              Scenario,
                                             MeasurementTypeType                 Type,
                                             UnitOfMeasurementType               Unit,
@@ -63,6 +63,102 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.Monitoring
         public override String ToString()
 
             => $"{Scope}{(Phase is not null ? $" ({Phase})" : "")} in {Unit}";
+
+    }
+
+
+    /// <summary>
+    /// The voltages between two phases, and the two ways SPINE has of naming
+    /// them.
+    ///
+    /// The phase name type knows "ab", "bc" and "ac", and that is what a
+    /// <see cref="MonitoringQuantity"/> carries: one name for one quantity. The
+    /// use cases do not put it on the wire that way. They use both elements of
+    /// the electrical connection parameter description - what is measured, and
+    /// in reference to what - and go round the circle: a to b, b to c and **c to
+    /// a** ([MPC-041/4] to [MPC-041/6]). So the pair called "ac" is written with
+    /// the c first.
+    /// </summary>
+    public static class PhasePairs
+    {
+
+        #region Data
+
+        private static readonly (ElectricalConnectionPhaseNameType Pair,
+                                 ElectricalConnectionPhaseNameType Measured,
+                                 ElectricalConnectionPhaseNameType Reference)[] pairs = [
+            (ElectricalConnectionPhaseNameType.Ab, ElectricalConnectionPhaseNameType.A, ElectricalConnectionPhaseNameType.B),
+            (ElectricalConnectionPhaseNameType.Bc, ElectricalConnectionPhaseNameType.B, ElectricalConnectionPhaseNameType.C),
+            (ElectricalConnectionPhaseNameType.Ac, ElectricalConnectionPhaseNameType.C, ElectricalConnectionPhaseNameType.A)
+        ];
+
+        #endregion
+
+        #region Split(Pair)
+
+        /// <summary>
+        /// The two phases of a pair, in the order the use cases write them - or
+        /// null when the name is not the name of a pair.
+        /// </summary>
+        /// <param name="Pair">The name of a phase or of a pair of them.</param>
+        public static (ElectricalConnectionPhaseNameType Measured, ElectricalConnectionPhaseNameType Reference)? Split(ElectricalConnectionPhaseNameType Pair)
+        {
+
+            foreach (var entry in pairs)
+                if (entry.Pair == Pair)
+                    return (entry.Measured, entry.Reference);
+
+            return null;
+
+        }
+
+        #endregion
+
+        #region Between(One, Other)
+
+        /// <summary>
+        /// The name of the pair two phases make, whichever of them comes first -
+        /// or null when they do not make one, as with a phase and neutral.
+        ///
+        /// Whichever comes first, because an rms voltage has no sign: a device
+        /// which measures a in reference to c measures the same thing.
+        /// </summary>
+        /// <param name="One">A phase.</param>
+        /// <param name="Other">Another phase.</param>
+        public static ElectricalConnectionPhaseNameType? Between(ElectricalConnectionPhaseNameType One,
+                                                                 ElectricalConnectionPhaseNameType Other)
+        {
+
+            foreach (var entry in pairs)
+                if ((entry.Measured == One   && entry.Reference == Other) ||
+                    (entry.Measured == Other && entry.Reference == One))
+                    return entry.Pair;
+
+            return null;
+
+        }
+
+        #endregion
+
+        #region Among(Phases)
+
+        /// <summary>
+        /// Every pair the given phases make: three for three of them, one for
+        /// two and none for one.
+        /// </summary>
+        /// <param name="Phases">The phases of a device.</param>
+        public static IEnumerable<ElectricalConnectionPhaseNameType> Among(IEnumerable<ElectricalConnectionPhaseNameType> Phases)
+        {
+
+            var phases = Phases.ToHashSet();
+
+            return [.. pairs.Where (entry => phases.Contains(entry.Measured) &&
+                                             phases.Contains(entry.Reference)).
+                             Select(entry => entry.Pair)];
+
+        }
+
+        #endregion
 
     }
 

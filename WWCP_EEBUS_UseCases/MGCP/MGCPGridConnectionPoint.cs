@@ -70,16 +70,18 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.MGCP
         /// <param name="Current">Whether it measures current (scenario 5).</param>
         /// <param name="Voltage">Whether it measures voltage (scenario 6).</param>
         /// <param name="Frequency">Whether it measures the grid frequency (scenario 7).</param>
+        /// <param name="VoltageBetweenPhases">Whether it measures the voltage between each two of its phases (scenario 6), with or without measuring it against neutral.</param>
         public MGCPGridConnectionPoint(SPINELocalEntity                                 Entity,
-                                       IEnumerable<ElectricalConnectionPhaseNameType>?  Phases        = null,
-                                       Boolean                                          Curtailment   = false,
-                                       Boolean                                          Current       = false,
-                                       Boolean                                          Voltage       = false,
-                                       Boolean                                          Frequency     = false)
+                                       IEnumerable<ElectricalConnectionPhaseNameType>?  Phases                 = null,
+                                       Boolean                                          Curtailment            = false,
+                                       Boolean                                          Current                = false,
+                                       Boolean                                          Voltage                = false,
+                                       Boolean                                          Frequency              = false,
+                                       Boolean                                          VoltageBetweenPhases   = false)
 
             : base(Entity,
                    MonitoringOfGridConnectionPoint.Profile,
-                   Measures(Phases, Current, Voltage, Frequency),
+                   Measures(Phases, Current, Voltage, Frequency, VoltageBetweenPhases),
                    Phases,
 
                    // Scenario 1 is supported without being measured: the
@@ -140,7 +142,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.MGCP
         private static IEnumerable<MonitoringQuantity> Measures(IEnumerable<ElectricalConnectionPhaseNameType>?  Phases,
                                                                 Boolean                                          Current,
                                                                 Boolean                                          Voltage,
-                                                                Boolean                                          Frequency)
+                                                                Boolean                                          Frequency,
+                                                                Boolean                                          VoltageBetweenPhases)
         {
 
             var phases      = Phases ?? [ ElectricalConnectionPhaseNameType.A,
@@ -158,6 +161,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.MGCP
 
             if (Voltage)
                 quantities.AddRange(phases.Select(MonitoringOfGridConnectionPoint.Voltage));
+
+            if (VoltageBetweenPhases)
+                quantities.AddRange(PhasePairs.Among(phases).Select(MonitoringOfGridConnectionPoint.Voltage));
 
             if (Frequency)
                 quantities.Add(MonitoringOfGridConnectionPoint.Frequency);
