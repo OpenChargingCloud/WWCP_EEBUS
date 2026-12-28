@@ -103,6 +103,12 @@ jobs:
           repository: Vanaheimr/COSE.NET
           path: COSE.NET
 
+      # Split out of Hermod on 2026-12-28; Hermod reaches for it as a sibling. See ci.yml.
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/TOTP.NET
+          path: TOTP.NET
+
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'

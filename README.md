@@ -43,8 +43,9 @@ discovers every partner which connects, and forgets it when its connection ends.
 
 The SHIP/SPINE/UseCases stack is standalone: it does not know the adapter, and only builds on
 [Styx](https://github.com/Vanaheimr/Styx) and [Hermod](https://github.com/Vanaheimr/Hermod),
-which are expected as sibling checkouts, as is
-[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET), which Styx references.
+which are expected as sibling checkouts, as are
+[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET), which Styx references,
+and [TOTP.NET](https://github.com/Vanaheimr/TOTP.NET), which Hermod references.
 `WWCP_EEBUS_Adapter` additionally needs WWCP_Core, WWCP_POI and
 [COSE.NET](https://github.com/Vanaheimr/COSE.NET) beside it, and so does building the whole solution.
 Keeping the two apart keeps the protocol implementation independently testable. The bridge into WWCP
