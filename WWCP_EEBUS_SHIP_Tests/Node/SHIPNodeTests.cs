@@ -179,6 +179,46 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
         #endregion
 
+        #region ALostTransport_MakesRoomForTheNextConnection()
+
+        /// <summary>
+        /// A partner whose network connection broke comes back. It may well have
+        /// the lower SKI, and would then be refused as a double connection for
+        /// as long as this node believes in the broken one.
+        /// </summary>
+        [Test]
+        public async Task ALostTransport_MakesRoomForTheNextConnection()
+        {
+
+            var node          = Node(highSKI, AutoAccept: true);
+            var disconnected  = new List<String?>();
+
+            node.OnDisconnected += (_, _, reason) => disconnected.Add(reason);
+
+            var lost          = await node.AcceptAsync(lowSKI, new RecordingTransport(wire));
+
+            await lost!.TransportClosedAsync("gone");
+            await lost!.TransportClosedAsync("gone again");
+
+            Assert.Multiple(() => {
+                Assert.That(lost.IsClosed,             Is.True);
+                Assert.That(disconnected,              Is.EqualTo(new[] { "gone" }), "The end of a connection is reported once.");
+                Assert.That(node.Connections.Count(),  Is.EqualTo(0));
+            });
+
+            var next          = await node.AcceptAsync(lowSKI, new RecordingTransport(wire));
+
+            Assert.That(next, Is.Not.Null, "The partner has to be let in again.");
+
+            // Whatever the old one still has to say is not about the new one.
+            await lost.CloseAsync();
+
+            Assert.That(node.Connections, Is.EqualTo(new[] { next }));
+
+        }
+
+        #endregion
+
         #region SecondConnection_FromTheLowerSKI_IsRefused()
 
         [Test]

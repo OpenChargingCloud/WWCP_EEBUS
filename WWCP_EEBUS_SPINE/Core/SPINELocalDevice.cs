@@ -419,6 +419,16 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
             // A device may talk to us before we have discovered it - the
             // detailed discovery itself arrives that way. Remembering the
             // feature it came from is better than refusing to listen.
+            //
+            // What kind of feature it is will be known after the discovery. Only
+            // node management is what it is by its address, and has to be right
+            // from the start: it is what the discovery is done with.
+            if (remoteFeature is null &&
+                header.AddressSource.Entity  is [ var entityId ] &&
+                entityId == SPINEAddresses.NodeManagementEntity &&
+                header.AddressSource.Feature == SPINEAddresses.NodeManagementFeature)
+                remoteFeature = RemoteDevice.NodeManagement();
+
             remoteFeature ??= RemoteDevice.
                                   GetOrAddEntity(header.AddressSource.Entity ?? [],
                                                  EntityTypeType.Generic).

@@ -127,7 +127,7 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
             this.webSocketServer.OnNewWebSocketConnection  += OnNewWebSocketConnection;
             this.webSocketServer.OnBinaryMessageReceived   += OnServerBinaryMessage;
-            this.webSocketServer.OnCloseMessageReceived    += OnServerCloseMessage;
+            this.webSocketServer.OnTCPConnectionClosed     += OnServerConnectionClosed;
 
         }
 
@@ -218,6 +218,11 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
             webSocketClient.OnBinaryMessageReceived += OnClientBinaryMessage;
 
+            // Despite its name this is where the client says that a connection is
+            // over. It is the only place it does so for every way a connection can
+            // end: "OnCloseMessageReceived" stays silent when a read fails.
+            webSocketClient.ResponseLogDelegate     += (_, _, _, _) => OnClientConnectionClosed(webSocketClient);
+
             await webSocketClient.Connect(CancellationToken: CancellationToken);
 
             if (!remoteSKI.HasValue)
@@ -229,6 +234,7 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
             var shipConnection = await node.ConnectAsync(
                                      remoteSKI.Value,
                                      new WebSocketClientTransport(webSocketClient),
+                                     connection => outgoingConnections[webSocketClient] = connection,
                                      CancellationToken
                                  );
 
@@ -238,7 +244,10 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                 return null;
             }
 
-            outgoingConnections[webSocketClient] = shipConnection;
+            // The communication partner may have hung up again before there was a
+            // SHIP connection which could have been told.
+            if (!webSocketClient.Connected)
+                await OnClientConnectionClosed(webSocketClient);
 
             return shipConnection;
 
@@ -268,16 +277,12 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
             var shipConnection = await node.AcceptAsync(
                                      remoteSKI,
                                      new WebSocketServerTransport(webSocketServer, NewConnection),
+                                     connection => incomingConnections[NewConnection] = connection,
                                      CancellationToken
                                  );
 
             if (shipConnection is null)
-            {
                 await NewConnection.Close(WebSocketFrame.ClosingStatusCode.NormalClosure);
-                return;
-            }
-
-            incomingConnections[NewConnection] = shipConnection;
 
         }
 
@@ -295,19 +300,18 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
         }
 
-        private Task OnServerCloseMessage(DateTimeOffset             Timestamp,
-                                          AWebSocketEndpoint         Server,
-                                          WebSocketServerConnection  Connection,
-                                          WebSocketFrame             Frame,
-                                          EventTracking_Id           EventTrackingId,
-                                          WebSocketFrame.ClosingStatusCode  StatusCode,
-                                          String?                    Reason,
-                                          CancellationToken          CancellationToken)
+        private async Task OnServerConnectionClosed(DateTimeOffset             Timestamp,
+                                                    AWebSocketEndpoint         Server,
+                                                    WebSocketServerConnection  Connection,
+                                                    EventTracking_Id           EventTrackingId,
+                                                    String?                    Reason,
+                                                    CancellationToken          CancellationToken)
         {
 
-            incomingConnections.TryRemove(Connection, out _);
-
-            return Task.CompletedTask;
+            // Not with the given cancellation token: it is the one of the
+            // connection which just ended.
+            if (incomingConnections.TryRemove(Connection, out var shipConnection))
+                await shipConnection.TransportClosedAsync("The communication partner closed the network connection.");
 
         }
 
@@ -326,6 +330,14 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
             if (outgoingConnections.TryGetValue(Client, out var shipConnection))
                 await shipConnection.ReceiveAsync(BinaryMessage, CancellationToken);
+
+        }
+
+        private async Task OnClientConnectionClosed(WebSocketClient Client)
+        {
+
+            if (outgoingConnections.TryRemove(Client, out var shipConnection))
+                await shipConnection.TransportClosedAsync("The communication partner closed the network connection.");
 
         }
 

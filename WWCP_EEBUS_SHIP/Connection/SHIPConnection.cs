@@ -94,6 +94,23 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         /// </summary>
         private readonly Queue<JObject>      pendingData            = new ();
 
+        /// <summary>
+        /// Guards the step from "answers are queued" to "answers are sent": the
+        /// application answers on a thread of its own, and an answer which is
+        /// queued just after the queue was emptied would never be sent.
+        /// </summary>
+        private readonly Lock                pendingDataLock        = new ();
+
+        /// <summary>
+        /// Whether the end of this connection was already reported.
+        /// </summary>
+        private Int32                        closed;
+
+        /// <summary>
+        /// Whether this connection is closing its transport right now.
+        /// </summary>
+        private volatile Boolean             closingTransport;
+
         #endregion
 
         #region Properties
@@ -140,6 +157,13 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         public Boolean                    IsCompleted
             => State == SHIPMessageExchangeStates.SmeStateComplete;
 
+        /// <summary>
+        /// Whether this connection has ended. The state of the message exchange
+        /// stays what it was, so that it can still be told how far it came.
+        /// </summary>
+        public Boolean                    IsClosed
+            => Volatile.Read(ref closed) != 0;
+
         #endregion
 
         #region Events
@@ -160,7 +184,8 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         public event Action<SHIPConnection, JObject>?                    OnSPINEDataReceived;
 
         /// <summary>
-        /// The connection was closed, optionally with an error.
+        /// The connection was closed, optionally with an error. Raised once,
+        /// however many reasons there are for a connection to end.
         /// </summary>
         public event Action<SHIPConnection, String?>?                    OnClosed;
 
@@ -553,10 +578,14 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
             // and does not throw: it waits for the one state in which SHIP data
             // may be sent, which is a few milliseconds away (chapter 13.4.6,
             // implementation guideline § 2.1).
-            if (State == SHIPMessageExchangeStates.SmeAccessMethodsRequest)
+            lock (pendingDataLock)
             {
-                pendingData.Enqueue(Datagram);
-                return;
+                if (State is SHIPMessageExchangeStates.SmeAccessMethodsRequest
+                          or SHIPMessageExchangeStates.SmeStateApproved)
+                {
+                    pendingData.Enqueue(Datagram);
+                    return;
+                }
             }
 
             if (!IsCompleted)
@@ -595,6 +624,9 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
                 StopTimer();
 
+                if (IsClosed)
+                    return;
+
                 await SendAsync(
                           new SHIPCloseMessage(
                               new ConnectionClose(
@@ -606,10 +638,48 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                           CancellationToken
                       );
 
-                await transport.CloseAsync(Reason?.AsText(), CancellationToken);
+                await CloseTransportAsync(Reason?.AsText(), null, CancellationToken);
 
-                OnClosed?.Invoke(this, null);
+            }
+            finally
+            {
+                processingLock.Release();
+            }
 
+        }
+
+        #endregion
+
+        #region TransportClosedAsync(Reason = null, CancellationToken = default)
+
+        /// <summary>
+        /// The transport below this connection is gone: the communication partner
+        /// hung up, or the network did it for both.
+        ///
+        /// SHIP itself has no message for this - nobody is left to send one - so
+        /// the network layer has to say it. Without that a node would keep the
+        /// connection for as long as it runs, and refuse the partner which comes
+        /// back as a double connection.
+        /// </summary>
+        /// <param name="Reason">What the network layer knows about it.</param>
+        /// <param name="CancellationToken">An optional cancellation token.</param>
+        public async Task TransportClosedAsync(String?            Reason              = null,
+                                               CancellationToken  CancellationToken   = default)
+        {
+
+            // The usual case: this connection closes the transport itself, and
+            // reports it. It holds the lock while it does, and the network layer
+            // may not return from closing before it has told us - so waiting for
+            // the lock here would be waiting for each other.
+            if (closingTransport || IsClosed)
+                return;
+
+            await processingLock.WaitAsync(CancellationToken);
+
+            try
+            {
+                StopTimer();
+                ReportClosed(Reason);
             }
             finally
             {
@@ -1142,21 +1212,38 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                 StopTimer();
 
                 SetState(SHIPMessageExchangeStates.SmeStateApproved);
-                SetState(SHIPMessageExchangeStates.SmeStateComplete);
 
                 // Whatever the application answered while the access methods
                 // were still being exchanged goes out now, in the order it was
-                // written.
-                while (pendingData.Count > 0)
+                // written. The connection is complete once nothing is left:
+                // until then further answers have to queue behind these.
+                while (true)
+                {
+
+                    JObject? datagram;
+
+                    lock (pendingDataLock)
+                    {
+                        if (!pendingData.TryDequeue(out datagram))
+                        {
+                            State = SHIPMessageExchangeStates.SmeStateComplete;
+                            break;
+                        }
+                    }
+
                     await SendAsync(
                               new SHIPDataMessage(
                                   new DataType(
                                       new HeaderType(Version.ProtocolId),
-                                      pendingData.Dequeue()
+                                      datagram
                                   )
                               ),
                               CancellationToken
                           );
+
+                }
+
+                OnStateChanged?.Invoke(this, State);
 
                 OnCompleted?.Invoke(this);
 
@@ -1248,15 +1335,34 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
         }
 
+        private Task CloseTransportAsync(String?            Reason,
+                                         CancellationToken  CancellationToken)
+
+            => CloseTransportAsync(Reason, Reason, CancellationToken);
+
         private async Task CloseTransportAsync(String?            Reason,
+                                               String?            ReportedReason,
                                                CancellationToken  CancellationToken)
         {
 
-            if (!transport.IsClosed)
-                await transport.CloseAsync(Reason, CancellationToken);
+            closingTransport = true;
 
-            OnClosed?.Invoke(this, Reason);
+            try
+            {
+                if (!transport.IsClosed)
+                    await transport.CloseAsync(Reason, CancellationToken);
+            }
+            finally
+            {
+                ReportClosed(ReportedReason);
+            }
 
+        }
+
+        private void ReportClosed(String? Reason)
+        {
+            if (Interlocked.Exchange(ref closed, 1) == 0)
+                OnClosed?.Invoke(this, Reason);
         }
 
         private void SetState(SHIPMessageExchangeStates NewState)

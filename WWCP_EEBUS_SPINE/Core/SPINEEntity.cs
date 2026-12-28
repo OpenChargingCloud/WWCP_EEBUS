@@ -54,7 +54,7 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
         /// <summary>
         /// Which kind of entity this is.
         /// </summary>
-        public EntityTypeType     EntityType    { get; }
+        public EntityTypeType     EntityType    { get; private protected set; }
 
         /// <summary>
         /// A text describing this entity, for humans.

@@ -81,6 +81,23 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
         #endregion
 
 
+        #region (internal) Identify(FeatureType, Role)
+
+        /// <summary>
+        /// Take over what the detailed discovery says this feature is. It may
+        /// have been known before, but only as something a message came from.
+        /// </summary>
+        /// <param name="FeatureType">Which kind of feature it is, where the device says so.</param>
+        /// <param name="Role">Which role it has, where the device says so.</param>
+        internal void Identify(FeatureTypeType?  FeatureType,
+                               RoleType?         Role)
+        {
+            this.FeatureType  = FeatureType ?? this.FeatureType;
+            this.Role         = Role        ?? this.Role;
+        }
+
+        #endregion
+
         #region SetOperations(Functions)
 
         /// <summary>

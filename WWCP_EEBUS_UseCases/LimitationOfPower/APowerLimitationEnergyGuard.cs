@@ -51,6 +51,13 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         private readonly Dictionary<String, (Decimal Value, Boolean IsActive, TimeSpan? Duration)> lastWritten
             = new (StringComparer.Ordinal);
 
+        /// <summary>
+        /// One limit at a time. An announcement (rule 913) repeats the last
+        /// limit, and must not overtake - or be overtaken by - a new one: the
+        /// controllable system would be left with whichever arrived last.
+        /// </summary>
+        private readonly SemaphoreSlim writing = new (1, 1);
+
         #endregion
 
         #region Properties
@@ -125,9 +132,6 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
             // that nobody will - which is a house limited to its failsafe value
             // because two devices were each waiting for the other to speak first.
             //
-            // The announcement is queued rather than awaited here: this runs
-            // inside the handling of a datagram, and sending one from there would
-            // put the sender back into itself.
             // The trigger is the arrival of the partner's use case data, not a
             // *change* in it. After a reconnection nothing about the partner has
             // changed - it is the same device saying the same things - so
@@ -139,12 +143,17 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
             // The base class subscribes first and at the same level, so by the
             // time this runs it has already worked out who the partners are.
             //
-            // Sent here and now rather than handed to the thread pool. A test
+            // Started here and now rather than handed to the thread pool. A test
             // bench and a simulation both have to be able to run the same
-            // scenario twice and get the same log, and an announcement which
-            // races the next test step gives neither - the whole point of the
-            // FakeTimeProvider is that nothing happens except when something
-            // makes it happen.
+            // scenario twice and get the same log, and over a loopback - where an
+            // answer is there before the question has returned - the announcement
+            // is therefore complete by the time this handler is.
+            //
+            // But not waited for. This runs inside the handling of a datagram,
+            // and over a real connection the answers the announcement needs are
+            // handled by the very thread which would be waiting for them: every
+            // discovery of a controllable system used to stand still until the
+            // response timeout was over.
             Device.Events.Subscribe<SPINEDataChanged>(
                 @event => {
 
@@ -160,16 +169,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
                                        ToList();
 
                     foreach (var partner in partners)
-                        try
-                        {
-                            AnnounceTo(partner).GetAwaiter().GetResult();
-                        }
-                        catch
-                        {
-                            // A partner which vanished again between the event
-                            // and the write is not an error worth propagating
-                            // into somebody else's event loop.
-                        }
+                        _ = TryAnnounceTo(partner);
 
                 },
                 SPINEEventLevel.Core
@@ -203,16 +203,45 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
 
             await Heartbeat.SendOnce(PowerLimitation.HeartbeatInterval, CancellationToken);
 
-            var (value, isActive, duration) = lastWritten.TryGetValue(KeyOf(Partner), out var remembered)
-                                                  ? remembered
-                                                  : (0m, false, (TimeSpan?) null);
+            await writing.WaitAsync(CancellationToken);
 
-            await WriteConsumptionLimit(Partner,
-                                        value,
-                                        isActive,
-                                        duration,
-                                        CancellationToken);
+            try
+            {
 
+                var (value, isActive, duration) = lastWritten.TryGetValue(KeyOf(Partner), out var remembered)
+                                                      ? remembered
+                                                      : (0m, false, (TimeSpan?) null);
+
+                await WriteLimit(Partner,
+                                 value,
+                                 isActive,
+                                 duration,
+                                 CancellationToken);
+
+            }
+            finally
+            {
+                writing.Release();
+            }
+
+        }
+
+
+        /// <summary>
+        /// The same, when nobody is waiting for it.
+        /// </summary>
+        private async Task TryAnnounceTo(SPINERemoteEntity Partner)
+        {
+            try
+            {
+                await AnnounceTo(Partner);
+            }
+            catch
+            {
+                // A partner which vanished again between the event and the write
+                // is not an error worth propagating into somebody else's event
+                // loop.
+            }
         }
 
 
@@ -309,6 +338,27 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
             if (Value < 0)
                 throw new ArgumentOutOfRangeException(nameof(Value),
                                                       "An active power consumption limit is never below zero (section 2.2).");
+
+            await writing.WaitAsync(CancellationToken);
+
+            try
+            {
+                return await WriteLimit(Partner, Value, IsActive, Duration, CancellationToken);
+            }
+            finally
+            {
+                writing.Release();
+            }
+
+        }
+
+
+        private async Task<SPINEResponse> WriteLimit(SPINERemoteEntity  Partner,
+                                                     Decimal            Value,
+                                                     Boolean            IsActive,
+                                                     TimeSpan?          Duration,
+                                                     CancellationToken  CancellationToken)
+        {
 
             var loadControl  = LoadControlOf(Partner);
 

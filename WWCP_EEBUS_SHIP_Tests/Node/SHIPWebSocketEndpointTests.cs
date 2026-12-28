@@ -17,6 +17,7 @@
 
 #region Usings
 
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 
 using NUnit.Framework;
@@ -90,6 +91,94 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
             serverCertificate?.Dispose();
             clientCertificate?.Dispose();
+
+        }
+
+        #endregion
+
+        #region (private class) BreakableNetwork
+
+        /// <summary>
+        /// A stretch of network between two nodes which can be cut. It forwards
+        /// bytes and knows nothing about TLS, so whoever is connected through it
+        /// is really connected to the other side.
+        /// </summary>
+        private sealed class BreakableNetwork : IDisposable
+        {
+
+            private readonly TcpListener      listener     = new (System.Net.IPAddress.Loopback, 0);
+            private readonly List<TcpClient>  connections  = [];
+            private readonly Int32            targetPort;
+
+            public IPPort  TCPPort
+                => IPPort.Parse(((System.Net.IPEndPoint) listener.LocalEndpoint).Port);
+
+            public BreakableNetwork(IPPort Target)
+            {
+                targetPort = Target.ToInt32();
+                listener.Start();
+                _ = Accept();
+            }
+
+            private async Task Accept()
+            {
+                try
+                {
+                    while (true)
+                    {
+
+                        var client = await listener.AcceptTcpClientAsync();
+                        var server = new TcpClient();
+
+                        await server.ConnectAsync("localhost", targetPort);
+
+                        lock (connections)
+                            connections.AddRange([ client, server ]);
+
+                        _ = Forward(client, server);
+                        _ = Forward(server, client);
+
+                    }
+                }
+                catch (Exception)
+                {
+                    // The listener was stopped.
+                }
+            }
+
+            private static async Task Forward(TcpClient From, TcpClient To)
+            {
+                try
+                {
+                    await From.GetStream().CopyToAsync(To.GetStream());
+                }
+                catch (Exception)
+                {
+                    // The connection was cut.
+                }
+            }
+
+            /// <summary>
+            /// Cut every connection, without a word to anybody.
+            /// </summary>
+            public void Break()
+            {
+                lock (connections)
+                {
+
+                    foreach (var connection in connections)
+                        connection.Dispose();
+
+                    connections.Clear();
+
+                }
+            }
+
+            public void Dispose()
+            {
+                listener.Stop();
+                Break();
+            }
 
         }
 
@@ -190,6 +279,57 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
             Assert.That(received!.ToString(Newtonsoft.Json.Formatting.None),
                         Is.EqualTo(datagram.ToString(Newtonsoft.Json.Formatting.None)));
+
+        }
+
+        #endregion
+
+        #region ABrokenNetworkConnection_IsNoticedByBothSides()
+
+        /// <summary>
+        /// The network layer goes away below the SHIP connection, without a
+        /// SHIP close message: both nodes have to notice, or neither could be
+        /// connected again.
+        /// </summary>
+        [Test]
+        public async Task ABrokenNetworkConnection_IsNoticedByBothSides()
+        {
+
+            await serverEndpoint.StartAsync();
+
+            var clientLost = 0;
+            var serverLost = 0;
+
+            clientNode.OnDisconnected += (_, _, _) => Interlocked.Increment(ref clientLost);
+            serverNode.OnDisconnected += (_, _, _) => Interlocked.Increment(ref serverLost);
+
+            using var network = new BreakableNetwork(serverEndpoint.TCPPort);
+
+            var connection = await clientEndpoint.ConnectToAsync("localhost", network.TCPPort);
+
+            Assert.That(connection, Is.Not.Null);
+            Assert.That(await WaitFor(() => connection!.IsCompleted &&
+                                            serverNode.Connections.Any(incoming => incoming.IsCompleted)),
+                        Is.True,
+                        connection!.Error);
+
+            network.Break();
+
+            Assert.That(await WaitFor(() => clientLost > 0 && serverLost > 0),
+                        Is.True,
+                        $"Noticed by the client: {clientLost}, by the server: {serverLost}.");
+
+            Assert.Multiple(() => {
+                Assert.That(clientLost,              Is.EqualTo(1));
+                Assert.That(serverLost,              Is.EqualTo(1));
+                Assert.That(clientNode.Connections,  Is.Empty);
+                Assert.That(serverNode.Connections,  Is.Empty);
+            });
+
+            var again = await clientEndpoint.ConnectToAsync("localhost", network.TCPPort);
+
+            Assert.That(again, Is.Not.Null);
+            Assert.That(await WaitFor(() => again!.IsCompleted), Is.True, again!.Error);
 
         }
 

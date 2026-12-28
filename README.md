@@ -38,6 +38,9 @@ It defines data structures and message exchanges between devices.
 | `*_Tests` | NUnit test suites |
 | `WWCP_EEBUS_Adapter` | **Parked**, not part of the solution: the earlier WWCP/OverlayNetworking integration layer, see its own README |
 
+`SPINEOverSHIP` connects the two halves: it gives a SPINE device the connections of a `SHIPNode`,
+discovers every partner which connects, and forgets it when its connection ends.
+
 The SHIP/SPINE/UseCases stack is standalone: it only builds on
 [Styx](https://github.com/Vanaheimr/Styx) and [Hermod](https://github.com/Vanaheimr/Hermod),
 which are expected as sibling checkouts, as is

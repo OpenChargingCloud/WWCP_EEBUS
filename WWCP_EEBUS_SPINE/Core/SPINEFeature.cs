@@ -66,12 +66,12 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
         /// <summary>
         /// Which kind of feature this is.
         /// </summary>
-        public FeatureTypeType     FeatureType    { get; }
+        public FeatureTypeType     FeatureType    { get; private protected set; }
 
         /// <summary>
         /// Whether this feature offers its data or asks for it.
         /// </summary>
-        public RoleType            Role           { get; }
+        public RoleType            Role           { get; private protected set; }
 
         /// <summary>
         /// A text describing this feature, for humans.

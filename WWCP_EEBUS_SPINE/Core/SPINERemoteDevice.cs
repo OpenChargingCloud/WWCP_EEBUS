@@ -54,8 +54,35 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
 
         /// <summary>
         /// The address of this device, once it has told us.
+        ///
+        /// What was already known of the device by then - its node management at
+        /// least, as that is where the question went - was known without it, and
+        /// gets the full address now. Otherwise a subscription agreed with it
+        /// could not be found again when the device leaves.
         /// </summary>
-        public String?                            DeviceAddress    { get; set; }
+        public String?                            DeviceAddress
+        {
+
+            get;
+
+            set
+            {
+
+                field = value;
+
+                foreach (var entity in entities.Values)
+                {
+
+                    entity.Address.Device ??= value;
+
+                    foreach (var feature in entity.Features)
+                        feature.Address.Device ??= value;
+
+                }
+
+            }
+
+        }
 
         /// <summary>
         /// Which kind of device this is, once it has told us.

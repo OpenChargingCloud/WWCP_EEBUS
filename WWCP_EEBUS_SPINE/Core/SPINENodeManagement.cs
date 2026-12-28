@@ -772,6 +772,7 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
                 var entity = remoteDevice.GetOrAddEntity(entityId,
                                                          information.Description.EntityType ?? EntityTypeType.Generic);
 
+                entity.Identify(information.Description.EntityType);
                 entity.Description = information.Description.Description;
 
                 foreach (var featureInformation in data.FeatureInformation ?? [])
@@ -786,6 +787,8 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
                     var feature = entity.GetOrAddFeature(featureId,
                                                          featureDescription.FeatureType ?? FeatureTypeType.Generic,
                                                          featureDescription.Role        ?? RoleType.Server);
+
+                    feature.Identify(featureDescription.FeatureType, featureDescription.Role);
 
                     feature.Description       = featureDescription.Description;
                     feature.MaxResponseDelay  = featureDescription.MaxResponseDelay?.AsTimeSpan;

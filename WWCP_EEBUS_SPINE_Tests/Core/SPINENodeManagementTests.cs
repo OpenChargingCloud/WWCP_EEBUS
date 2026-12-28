@@ -134,6 +134,66 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE.tests
 
         #endregion
 
+        #region ADeviceWhichSpeaksFirst_IsKnownForWhatItIsAfterwards()
+
+        /// <summary>
+        /// Another device may talk to us before we have asked it what it is. The
+        /// feature it speaks from is then remembered without knowing its kind -
+        /// and that must not outlive the discovery.
+        ///
+        /// It did, and eebus-go was the one to say so: it asks first, so its
+        /// node management was remembered as "Generic", our subscription named
+        /// that type, and it answered "found feature NodeManagement is not
+        /// matching required type Generic".
+        /// </summary>
+        [Test]
+        public async Task ADeviceWhichSpeaksFirst_IsKnownForWhatItIsAfterwards()
+        {
+
+            // Over a real connection nobody knows the address of the partner.
+            loopback.AAsSeenByB.DeviceAddress = null;
+
+            // The energy manager speaks first, from two of its features.
+            await loopback.A.NodeManagement.RequestDetailedDiscovery(loopback.BAsSeenByA);
+            await hemsLoadControl.Read(limits,
+                                       loopback.BAsSeenByA.Entity([ 1 ])!.Feature(FeatureTypeType.LoadControl, RoleType.Server)!);
+
+            Assert.That(loopback.AAsSeenByB.NodeManagement().FeatureType, Is.EqualTo(FeatureTypeType.NodeManagement));
+
+            // Only now does the charging station ask.
+            await loopback.B.NodeManagement.RequestDetailedDiscovery(loopback.AAsSeenByB);
+
+            var subscription  = await loopback.B.NodeManagement.Subscribe(loopback.B.NodeManagement,
+                                                                          loopback.AAsSeenByB.NodeManagement());
+
+            var entity        = loopback.AAsSeenByB.Entity([ 1 ]);
+            var feature       = entity?.Feature(hemsLoadControl.Id);
+
+            Assert.Multiple(() => {
+
+                Assert.That(entity?. EntityType,       Is.EqualTo(EntityTypeType.CEM));
+                Assert.That(feature?.FeatureType,      Is.EqualTo(FeatureTypeType.LoadControl));
+                Assert.That(feature?.Role,             Is.EqualTo(RoleType.Client));
+
+                Assert.That(entity?. Address.Device,   Is.EqualTo(loopback.A.DeviceAddress));
+                Assert.That(feature?.Address.Device,   Is.EqualTo(loopback.A.DeviceAddress));
+                Assert.That(loopback.AAsSeenByB.NodeManagement().Address.Device, Is.EqualTo(loopback.A.DeviceAddress));
+
+                Assert.That(subscription.IsError,      Is.False, subscription.ToString());
+                Assert.That(loopback.BToA.Datagrams.Last().Payload?.Cmd?[0].NodeManagementSubscriptionRequestCall?.SubscriptionRequest?.ServerFeatureType,
+                            Is.EqualTo(FeatureTypeType.NodeManagement));
+
+            });
+
+            // And what was agreed goes away with the device.
+            loopback.B.RemoveRemoteDevice(loopback.AAsSeenByB.SKI);
+
+            Assert.That(loopback.B.SubscriptionsToOthers.All, Is.Empty);
+
+        }
+
+        #endregion
+
         #region TheDetailedDiscoveryGoesToNodeManagementOfBothSides()
 
         /// <summary>

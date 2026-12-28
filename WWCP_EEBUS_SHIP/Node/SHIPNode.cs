@@ -81,6 +81,13 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
         private readonly ConcurrentDictionary<SKI, SHIPConnection>     connections   = new ();
         private readonly ConcurrentDictionary<SKI, SHIPPairingStates>  pairingStates = new ();
+
+        /// <summary>
+        /// Both partners may open a connection at the same moment, and which of
+        /// the two is kept has to be decided about one of them after the other.
+        /// </summary>
+        private readonly Lock                                          connectionsLock = new ();
+
         private readonly ISHIPTrustStore                               trustStore;
         private readonly TimeProvider                                  timeProvider;
 
@@ -124,6 +131,17 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         #endregion
 
         #region Events
+
+        /// <summary>
+        /// A connection to a communication partner exists, but nothing has been
+        /// said on it yet.
+        ///
+        /// This is the moment to attach to the connection itself: a partner may
+        /// send SPINE data before the handshake is complete on this side
+        /// (implementation guideline § 2.1), which is before
+        /// <see cref="OnConnected"/>.
+        /// </summary>
+        public event Action<SHIPNode, SHIPConnection>?          OnNewConnection;
 
         /// <summary>
         /// The SHIP handshake with a communication partner completed.
@@ -191,7 +209,19 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                                                   ISHIPTransport     Transport,
                                                   CancellationToken  CancellationToken   = default)
 
-            => StartConnectionAsync(SHIPRoles.Client, RemoteSKI, Transport, CancellationToken);
+            => StartConnectionAsync(SHIPRoles.Client, RemoteSKI, Transport, null, CancellationToken);
+
+
+        /// <summary>
+        /// The same for a network layer which has to know the connection before
+        /// the first frame is sent, or it would not know whom to give the answer.
+        /// </summary>
+        internal Task<SHIPConnection?> ConnectAsync(SKI                     RemoteSKI,
+                                                    ISHIPTransport          Transport,
+                                                    Action<SHIPConnection>  BeforeStart,
+                                                    CancellationToken       CancellationToken   = default)
+
+            => StartConnectionAsync(SHIPRoles.Client, RemoteSKI, Transport, BeforeStart, CancellationToken);
 
         #endregion
 
@@ -208,7 +238,19 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                                                  ISHIPTransport     Transport,
                                                  CancellationToken  CancellationToken   = default)
 
-            => StartConnectionAsync(SHIPRoles.Server, RemoteSKI, Transport, CancellationToken);
+            => StartConnectionAsync(SHIPRoles.Server, RemoteSKI, Transport, null, CancellationToken);
+
+
+        /// <summary>
+        /// The same for a network layer which has to know the connection before
+        /// the first frame arrives.
+        /// </summary>
+        internal Task<SHIPConnection?> AcceptAsync(SKI                     RemoteSKI,
+                                                   ISHIPTransport          Transport,
+                                                   Action<SHIPConnection>  BeforeStart,
+                                                   CancellationToken       CancellationToken   = default)
+
+            => StartConnectionAsync(SHIPRoles.Server, RemoteSKI, Transport, BeforeStart, CancellationToken);
 
         #endregion
 
@@ -348,12 +390,13 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         #endregion
 
 
-        #region (private) StartConnectionAsync(Role, RemoteSKI, Transport, CancellationToken)
+        #region (private) StartConnectionAsync(Role, RemoteSKI, Transport, BeforeStart, CancellationToken)
 
-        private async Task<SHIPConnection?> StartConnectionAsync(SHIPRoles          Role,
-                                                                 SKI                RemoteSKI,
-                                                                 ISHIPTransport     Transport,
-                                                                 CancellationToken  CancellationToken)
+        private async Task<SHIPConnection?> StartConnectionAsync(SHIPRoles                Role,
+                                                                 SKI                      RemoteSKI,
+                                                                 ISHIPTransport           Transport,
+                                                                 Action<SHIPConnection>?  BeforeStart,
+                                                                 CancellationToken        CancellationToken)
         {
 
             // A SHIP node must never talk to itself.
@@ -362,26 +405,6 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                 await Transport.CloseAsync("A SHIP node cannot connect to itself!", CancellationToken);
                 return null;
             }
-
-            #region Double connections, chapter 12.2.2
-
-            if (connections.TryGetValue(RemoteSKI, out var existingConnection))
-            {
-
-                if (!KeepThisConnection(RemoteSKI, Role == SHIPRoles.Server))
-                {
-                    await Transport.CloseAsync("An existing connection to this SHIP node is kept.", CancellationToken);
-                    return null;
-                }
-
-                // The new connection wins, so the older one has to go.
-                connections.TryRemove(RemoteSKI, out _);
-
-                await existingConnection.CloseAsync(ConnectionCloseReasons.RemovedConnection, CancellationToken);
-
-            }
-
-            #endregion
 
             var connection = new SHIPConnection(
                                  Role,
@@ -400,15 +423,50 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
             connection.OnSPINEDataReceived  += (_, datagram) => OnSPINEDataReceived?.Invoke(this, RemoteSKI, datagram);
 
-            connection.OnClosed             += (_, reason) => {
-                connections.TryRemove(RemoteSKI, out SHIPConnection? _);
+            connection.OnClosed             += (closedConnection, reason) => {
+
+                // Only this very connection: by the time an older one has
+                // finished closing, another one may have taken its place.
+                connections.TryRemove(new KeyValuePair<SKI, SHIPConnection>(RemoteSKI, closedConnection));
+
                 OnDisconnected?.Invoke(this, RemoteSKI, reason);
+
             };
 
-            connections[RemoteSKI] = connection;
+            #region Double connections, chapter 12.2.2
+
+            SHIPConnection? existingConnection;
+            Boolean         keepThisConnection;
+
+            lock (connectionsLock)
+            {
+
+                connections.TryGetValue(RemoteSKI, out existingConnection);
+
+                keepThisConnection = KeepThisConnection(RemoteSKI, Role == SHIPRoles.Server);
+
+                if (keepThisConnection)
+                    connections[RemoteSKI] = connection;
+
+            }
+
+            if (!keepThisConnection)
+            {
+                await Transport.CloseAsync("An existing connection to this SHIP node is kept.", CancellationToken);
+                return null;
+            }
+
+            // The new connection wins, so the older one has to go.
+            if (existingConnection is not null)
+                await existingConnection.CloseAsync(ConnectionCloseReasons.RemovedConnection, CancellationToken);
+
+            #endregion
 
             if (PairingStateOf(RemoteSKI) == SHIPPairingStates.None)
                 pairingStates[RemoteSKI] = SHIPPairingStates.Initiated;
+
+            BeforeStart?.    Invoke(connection);
+            OnNewConnection?.Invoke(this, connection);
 
             await connection.StartAsync(CancellationToken);
 

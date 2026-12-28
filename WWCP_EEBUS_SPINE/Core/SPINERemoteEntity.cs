@@ -76,6 +76,20 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
         #endregion
 
 
+        #region (internal) Identify(EntityType)
+
+        /// <summary>
+        /// Take over what the detailed discovery says this entity is. It may
+        /// have been known before, but only as something a message came from.
+        /// </summary>
+        /// <param name="EntityType">Which kind of entity it is, where the device says so.</param>
+        internal void Identify(EntityTypeType? EntityType)
+        {
+            this.EntityType = EntityType ?? this.EntityType;
+        }
+
+        #endregion
+
         #region GetOrAddFeature(Id, FeatureType, Role)
 
         /// <summary>
