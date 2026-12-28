@@ -36,18 +36,21 @@ It defines data structures and message exchanges between devices.
 | `WWCP_EEBUS_SPINE` | SPINE 1.3.0: data model, device/entity/feature model, node management |
 | `WWCP_EEBUS_UseCases` | EEBUS use cases (LPC, LPP, MPC, MGCP, OPEV, OSCEV, ...) |
 | `*_Tests` | NUnit test suites |
-| `WWCP_EEBUS_Adapter` | **Parked**, not part of the solution: the earlier WWCP/OverlayNetworking integration layer, see its own README |
+| `WWCP_EEBUS_Adapter` | The WWCP/OverlayNetworking integration layer of the original prototype. Part of the solution and built by every CI run, but **not tested** and not usable yet, see its own README |
 
 `SPINEOverSHIP` connects the two halves: it gives a SPINE device the connections of a `SHIPNode`,
 discovers every partner which connects, and forgets it when its connection ends.
 
-The SHIP/SPINE/UseCases stack is standalone: it only builds on
+The SHIP/SPINE/UseCases stack is standalone: it does not know the adapter, and only builds on
 [Styx](https://github.com/Vanaheimr/Styx) and [Hermod](https://github.com/Vanaheimr/Hermod),
 which are expected as sibling checkouts, as is
 [MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET), which Styx references.
 `WWCP_EEBUS_Adapter` additionally needs WWCP_Core, WWCP_POI and
-[COSE.NET](https://github.com/Vanaheimr/COSE.NET) beside it. This keeps the protocol implementation
-independently testable; the bridge into WWCP will be re-added later via the adapter project.
+[COSE.NET](https://github.com/Vanaheimr/COSE.NET) beside it, and so does building the whole solution.
+Keeping the two apart keeps the protocol implementation independently testable. The bridge into WWCP
+itself is still missing: how it carries a binary protocol is an open decision, WP-W2 in the
+[WORKPLAN](https://github.com/OpenChargingCloud/EEBUSConformanceTests/blob/master/WORKPLAN.md) of
+EEBUSConformanceTests.
 
 Conformance and interoperability test suites for this stack (including simulations for the
 common e-mobility use cases and interop runs against ship-go/spine-go/eebus-go) live in
