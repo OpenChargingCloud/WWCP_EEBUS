@@ -122,17 +122,16 @@ jobs:
         working-directory: WWCP_EEBUS
         run: dotnet test WWCP_EEBUS.sln --configuration Release --no-build --filter "TestCategory!=LocalNetwork" --logger "console;verbosity=normal" --logger "trx;LogFilePrefix=${{ matrix.leg }}" --results-directory artifacts
 
-      # The local network probes (Category "LocalNetwork"): SHIP mDNS discovery on
-      # 224.0.0.251:5353 and the SHIP WebSocket endpoint bound to a real interface.
+      # The local network probe (Category "LocalNetwork"): SHIP mDNS discovery on
+      # 224.0.0.251:5353. The WebSocket tests are Category "Loopback" and run above.
       # Informational on purpose — a hosted runner is not a normal LAN, and the Debian leg
       # is a container on top of one. Multicast is not guaranteed, port 5353 may already be
       # taken by the host resolver, and on the Windows leg the firewall drops inbound
       # multicast by default. Failures here mean "the runner could not ask", which says
       # nothing about our discovery code, so they must not be able to turn the night red.
       #
-      # Read the numbers below for a trend instead. These two normally either both pass or
-      # both fail together, so one passing and one failing IS worth investigating — as is a
-      # leg that suddenly stops passing when it had been green for weeks.
+      # Read the numbers below for a trend instead: a leg that suddenly stops passing when
+      # it had been green for weeks IS worth investigating.
       - name: Local network probes (informational)
         continue-on-error: true
         timeout-minutes: 15

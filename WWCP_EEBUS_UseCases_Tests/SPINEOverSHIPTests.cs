@@ -41,10 +41,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
     ///
     /// Everything below the use case is real here, so these tests run against
     /// the wall clock - unlike <see cref="LPCTests"/>, which asserts the same
-    /// use case in detail over a loopback.
+    /// use case in detail without a network. They stay on the loopback interface
+    /// and need no multicast and no fixed port, so every test run includes them.
     /// </summary>
     [TestFixture]
-    [Category("LocalNetwork")]
+    [Category("Loopback")]
     public class SPINEOverSHIPTests
     {
 

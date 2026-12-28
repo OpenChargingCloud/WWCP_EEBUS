@@ -164,11 +164,14 @@ jobs:
       # multicast.
       #
       # The exclusion is by CATEGORY, not by namespace: only Category("LocalNetwork") is
-      # left out, which today is SHIPMDNSLiveTests (mDNS on 224.0.0.251:5353) and
-      # SHIPWebSocketEndpointTests (binding a real interface). Everything else in
-      # WWCP_EEBUS_SHIP_Tests — the handshake state machine, the message framing, the
-      # certificate handling — is as deterministic as the SPINE and use case tests and
-      # belongs in the gate. nightly.yml runs the two probes non-fatally.
+      # left out, which today is SHIPMDNSLiveTests (mDNS on 224.0.0.251:5353) and nothing
+      # else. nightly.yml runs it non-fatally.
+      #
+      # Category("Loopback") is in the gate: SHIPWebSocketEndpointTests and
+      # SPINEOverSHIPTests open real TLS WebSockets, but only on this machine and on ports
+      # the operating system picks. They are the only tests in which SHIP, SPINE and the
+      # use cases meet over a real connection. They do run against the wall clock, so if
+      # one ever fails here alone, a starved runner is worth ruling out first.
       - name: Test (everything except the local network probes)
         timeout-minutes: 30
         working-directory: WWCP_EEBUS

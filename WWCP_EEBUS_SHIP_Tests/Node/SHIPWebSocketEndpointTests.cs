@@ -36,10 +36,11 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
     /// frames over TLS with mutual authentication and the sub protocol "ship".
     ///
     /// These tests use real sockets on the loopback interface and therefore run
-    /// against the wall clock - unlike the state machine tests.
+    /// against the wall clock - unlike the state machine tests. They need no
+    /// multicast and no fixed port, so every test run includes them.
     /// </summary>
     [TestFixture]
-    [Category("LocalNetwork")]
+    [Category("Loopback")]
     public class SHIPWebSocketEndpointTests
     {
 
