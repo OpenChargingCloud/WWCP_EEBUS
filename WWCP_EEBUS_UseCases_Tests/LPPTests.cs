@@ -38,10 +38,10 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
     /// The mirror of the limitation of power consumption: an energy guard limits
     /// how much a photovoltaic inverter, a battery or a combined heat and power
     /// unit may feed into the grid. The two specifications are the same document
-    /// with three words changed, so what is tested here is exactly those three
-    /// - that the direction, the failsafe key and the nominal maximum are the
-    /// ones of **production** - plus the proof that the shared half really is
-    /// shared.
+    /// with a few words changed, so what is tested here is exactly those - that
+    /// the direction, the sign of the limit, the failsafe key and the nominal
+    /// maximum are the ones of **production** - plus the proof that the shared
+    /// half really is shared.
     /// </summary>
     [TestFixture]
     public class LPPTests
@@ -178,6 +178,102 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
                 Assert.That(PowerLimitation.Consumption.IsTheLimit(description), Is.False,
                             "The production limit was accepted as a consumption limit.");
 
+            });
+
+        }
+
+        #endregion
+
+        #region TheLimitIsNegativeOnTheWire_AndNothingElseIs()
+
+        /// <summary>
+        /// Produced power is a negative number, so the limit of it is one as well
+        /// ([LPP-011]) - on the wire. Whoever uses this stack says "no more than
+        /// 6000 watts" and reads that back, on either side.
+        ///
+        /// The failsafe limit and the nominal maximum stay positive ([LPP-010]).
+        ///
+        /// Both of our sides had this wrong in the same way, so they understood
+        /// each other and nobody else. Hence the look at the wire.
+        /// </summary>
+        [Test]
+        public async Task TheLimitIsNegativeOnTheWire_AndNothingElseIs()
+        {
+
+            await Commission();
+
+            system.FailsafeLimit = 1000;
+
+            var response = await guard.WriteConsumptionLimit(CS, 6000, IsActive: true);
+
+            Assert.That(response.IsError, Is.False, response.Result?.Description);
+
+            var readBack = await guard.ReadConsumptionLimit(CS);
+            var failsafe = await guard.ReadFailsafeValues  (CS);
+
+            Assert.Multiple(() => {
+
+                Assert.That(system.LoadControl.
+                                DataCopy<LoadControlLimitListDataType>(PowerLimitation.LimitListData)?.
+                                LoadControlLimitData?.Single().Value?.Value,
+                            Is.EqualTo(-6000));
+
+                Assert.That(system.ConsumptionLimit.Value,  Is.EqualTo(6000));
+                Assert.That(readBack.Value,                 Is.EqualTo(6000));
+
+                Assert.That(system.Configuration.
+                                DataCopy<DeviceConfigurationKeyValueListDataType>(PowerLimitation.KeyValueListData)?.
+                                DeviceConfigurationKeyValueData?.Select(entry => entry.Value?.ScaledNumber?.Value),
+                            Has.Member(1000));
+                Assert.That(failsafe.Limit,                 Is.EqualTo(1000));
+
+            });
+
+            Assert.That(await guard.ReadConsumptionNominalMax(CS), Is.EqualTo(10000));
+
+        }
+
+        #endregion
+
+        #region ALimitWithTheSignOfConsumption_IsRefused()
+
+        /// <summary>
+        /// What section 2.2 says about a limit below zero is, for production, a
+        /// limit above zero. An energy guard which forgot the sign is told so,
+        /// and it has still proven that it is there (rule 902).
+        /// </summary>
+        [Test]
+        public async Task ALimitWithTheSignOfConsumption_IsRefused()
+        {
+
+            await Commission();
+
+            var loadControl  = guard.LoadControlOf(CS);
+
+            await loadControl.RequestData(PowerLimitation.LimitDescriptionListData);
+
+            var limitId      = loadControl.Data<LoadControlLimitDescriptionListDataType>(PowerLimitation.LimitDescriptionListData)?.
+                                   LoadControlLimitDescriptionData?.Single().LimitId;
+
+            var response     = await loadControl.WriteData(
+                                         PowerLimitation.LimitListData,
+                                         new LoadControlLimitListDataType {
+                                             LoadControlLimitData = [
+                                                 new LoadControlLimitDataType {
+                                                     LimitId        = limitId,
+                                                     IsLimitActive  = true,
+                                                     Value          = ScaledNumberType.FromValue(6000)
+                                                 }
+                                             ]
+                                         },
+                                         Partial: true
+                                     );
+
+            Assert.Multiple(() => {
+                Assert.That(response.IsError,                  Is.True, "A production limit with the sign of consumption was accepted.");
+                Assert.That(response.Result?.Description,      Does.Contain("above zero"));
+                Assert.That(system.StateMachine.State,         Is.EqualTo(PowerLimitationState.UnlimitedControlled));
+                Assert.That(system.ConsumptionLimit.IsActive,  Is.False);
             });
 
         }
@@ -425,6 +521,13 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
                                 ElectricalConnectionCharacteristicTypeType.PowerConsumptionNominalMax,
                                 ElectricalConnectionCharacteristicTypeType.PowerProductionNominalMax
                             }));
+
+                // ... and each use case sets and reads its own.
+                consumes.ConsumptionNominalMax = 5000;
+                produces.ConsumptionNominalMax = 3000;
+
+                Assert.That(consumes.ConsumptionNominalMax,  Is.EqualTo(5000));
+                Assert.That(produces.ConsumptionNominalMax,  Is.EqualTo(3000));
 
             });
 

@@ -313,8 +313,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         #region WriteConsumptionLimit(Partner, Value, IsActive, Duration = null, ...)
 
         /// <summary>
-        /// Set the active power consumption limit of a controllable system
-        /// (scenario 1).
+        /// Set the active power limit of a controllable system (scenario 1).
         ///
         /// The write is partial, because it has to be: only the value, the
         /// activation and the duration are writable, and a full write would be
@@ -324,7 +323,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         /// writeable or not".
         /// </summary>
         /// <param name="Partner">An entity of a controllable system.</param>
-        /// <param name="Value">The limit in watts. Never below zero (section 2.2).</param>
+        /// <param name="Value">The limit in watts, as a magnitude: never below zero (section 2.2), also where it limits production.</param>
         /// <param name="IsActive">Whether the limit is activated (rule 008).</param>
         /// <param name="Duration">How long it is valid for (rule 004).</param>
         /// <param name="CancellationToken">An optional cancellation token.</param>
@@ -337,7 +336,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
 
             if (Value < 0)
                 throw new ArgumentOutOfRangeException(nameof(Value),
-                                                      "An active power consumption limit is never below zero (section 2.2).");
+                                                      "The magnitude of an active power limit is never below zero (section 2.2).");
 
             await writing.WaitAsync(CancellationToken);
 
@@ -373,7 +372,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
                                              new LoadControlLimitDataType {
                                                  LimitId        = limitId,
                                                  IsLimitActive  = IsActive,
-                                                 Value          = ScaledNumberType.FromValue(Value),
+                                                 Value          = ScaledNumberType.FromValue(Profile.ToWire(Value)),
                                                  TimePeriod     = Duration is not null
                                                                       ? TimePeriodType.FromDuration(Duration.Value)
                                                                       : null
@@ -399,8 +398,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         #region ReadConsumptionLimit(Partner, ...) / ReadFailsafeValues(Partner, ...) / ReadNominalMax(Partner, ...)
 
         /// <summary>
-        /// Read the active power consumption limit of a controllable system, as
-        /// it currently stands there.
+        /// Read the active power limit of a controllable system, as it currently
+        /// stands there: in watts, and as a magnitude in both use cases.
         /// </summary>
         /// <param name="Partner">An entity of a controllable system.</param>
         /// <param name="CancellationToken">An optional cancellation token.</param>
@@ -418,7 +417,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
                               LoadControlLimitData?.
                               FirstOrDefault(limit => limit.LimitId == limitId);
 
-            return (entry?.Value?.Value,
+            return (entry?.Value?.Value is Decimal value ? Profile.FromWire(value) : null,
                     entry?.IsLimitActive == true);
 
         }
@@ -462,8 +461,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
 
 
         /// <summary>
-        /// Read the nominal maximum consumption of a controllable system
-        /// (scenario 4).
+        /// Read the nominal maximum of a controllable system, in the direction of
+        /// this use case (scenario 4).
         /// </summary>
         /// <param name="Partner">An entity of a controllable system.</param>
         /// <param name="CancellationToken">An optional cancellation token.</param>
@@ -477,8 +476,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
 
             return electrical.Data<ElectricalConnectionCharacteristicListDataType>(PowerLimitation.CharacteristicListData)?.
                        ElectricalConnectionCharacteristicData?.
-                       FirstOrDefault(characteristic => characteristic.CharacteristicType == ElectricalConnectionCharacteristicTypeType.PowerConsumptionNominalMax ||
-                                                        characteristic.CharacteristicType == ElectricalConnectionCharacteristicTypeType.ContractualConsumptionNominalMax)?.
+                       FirstOrDefault(characteristic => characteristic.CharacteristicType == Profile.NominalMax ||
+                                                        characteristic.CharacteristicType == Profile.ContractualNominalMax)?.
                        Value?.Value;
 
         }

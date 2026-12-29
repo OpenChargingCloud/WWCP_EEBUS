@@ -50,6 +50,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         private readonly UInt32  limitId;
         private readonly UInt32  failsafeLimitKeyId;
         private readonly UInt32  failsafeDurationKeyId;
+        private readonly UInt32  nominalMaxId;
 
         #endregion
 
@@ -338,11 +339,13 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
             var characteristics = Electrical.DataCopy<ElectricalConnectionCharacteristicListDataType>(PowerLimitation.CharacteristicListData)?.
                                       ElectricalConnectionCharacteristicData?.ToList() ?? [];
 
+            this.nominalMaxId   = NextFree(characteristics.Select(characteristic => characteristic.CharacteristicId),
+                                           StartingAt: 0);
+
             characteristics.Add(new ElectricalConnectionCharacteristicDataType {
                                     ElectricalConnectionId  = 0,
                                     ParameterId             = 0,
-                                    CharacteristicId        = NextFree(characteristics.Select(characteristic => characteristic.CharacteristicId),
-                                                                       StartingAt: 0),
+                                    CharacteristicId        = nominalMaxId,
                                     CharacteristicContext   = ElectricalConnectionCharacteristicContextType.Entity,
                                     CharacteristicType      = IsEnergyManager
                                                                   ? Profile.ContractualNominalMax
@@ -404,8 +407,11 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         #region ConsumptionLimit / FailsafeLimit / FailsafeDurationMinimum / ConsumptionNominalMax
 
         /// <summary>
-        /// The active power consumption limit as it currently stands, in watts,
-        /// together with whether it is activated.
+        /// The active power limit as it currently stands, in watts, together with
+        /// whether it is activated.
+        ///
+        /// A magnitude in both use cases: a production limit of 6000 watts is
+        /// 6000 here and -6000 on the wire.
         /// </summary>
         public (Decimal? Value, Boolean IsActive, TimeSpan? Duration) ConsumptionLimit
         {
@@ -414,7 +420,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
 
                 var entry = Limit();
 
-                return (entry?.Value?.Value,
+                return (entry?.Value?.Value is Decimal value ? Profile.FromWire(value) : null,
                         entry?.IsLimitActive == true,
                         entry?.TimePeriod?.Duration(Device.TimeProvider));
 
@@ -469,13 +475,15 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         {
 
             get => Electrical.DataCopy<ElectricalConnectionCharacteristicListDataType>(PowerLimitation.CharacteristicListData)?.
-                       ElectricalConnectionCharacteristicData?.FirstOrDefault()?.Value?.Value;
+                       ElectricalConnectionCharacteristicData?.FirstOrDefault(entry => entry.CharacteristicId == nominalMaxId)?.Value?.Value;
 
             set {
 
                 var data = Electrical.DataCopy<ElectricalConnectionCharacteristicListDataType>(PowerLimitation.CharacteristicListData);
 
-                if (data?.ElectricalConnectionCharacteristicData?.FirstOrDefault() is ElectricalConnectionCharacteristicDataType characteristic)
+                // Not simply the first one: on an entity which is limited in both
+                // directions that is the nominal maximum of the other use case.
+                if (data?.ElectricalConnectionCharacteristicData?.FirstOrDefault(entry => entry.CharacteristicId == nominalMaxId) is ElectricalConnectionCharacteristicDataType characteristic)
                 {
                     characteristic.Value = value is not null ? ScaledNumberType.FromValue(value.Value) : null;
                     Electrical.SetData(PowerLimitation.CharacteristicListData, data).GetAwaiter().GetResult();
@@ -561,7 +569,8 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
         /// of the protocol:
         ///
         /// * a limit below zero SHALL be rejected (section 2.2) - that is a
-        ///   NACK;
+        ///   NACK. For a production limit that means above zero, as there the
+        ///   negative numbers are the right ones ([LPP-011]);
         /// * a write which does not follow a heartbeat within 60 seconds is not
         ///   evaluated at all in the states "init", "failsafe" and
         ///   "unlimited/autonomous" - also a NACK, because the energy guard has
@@ -583,7 +592,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
             if (written is null)
                 return Task.FromResult<ResultDataType?>(null);
 
-            var value = written.Value?.Value ?? ConsumptionLimit.Value ?? 0;
+            var value = written.Value?.Value is Decimal writtenValue
+                            ? Profile.FromWire(writtenValue)
+                            : ConsumptionLimit.Value ?? 0;
 
             #region Only a write which follows a heartbeat is evaluated at all (section 2.2)
 
@@ -621,7 +632,9 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
             if (belowZero)
                 return Task.FromResult<ResultDataType?>(
                            ResultDataType.Error(SPINEErrorNumbers.CommandRejected,
-                                                $"An active power {Profile.Direction.ToString().ToLower()} limit below zero is refused (section 2.2).")
+                                                Profile.Direction == EnergyDirectionType.Produce
+                                                    ? "An active power production limit above zero is refused (section 2.2)."
+                                                    : "An active power consumption limit below zero is refused (section 2.2).")
                        );
 
             if (!applicable)

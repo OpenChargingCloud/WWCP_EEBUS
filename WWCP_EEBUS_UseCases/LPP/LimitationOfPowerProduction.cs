@@ -32,8 +32,13 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LPP
     /// An energy guard limits how much a device may feed into the grid - a
     /// photovoltaic inverter, a battery, a combined heat and power unit. It is
     /// the mirror of the limitation of power **consumption** and it is the same
-    /// document with three words changed: the direction of the energy, the name
+    /// document with a few words changed: the direction of the energy, the name
     /// of the failsafe configuration key, and which nominal maximum is reported.
+    ///
+    /// And one sign: on the wire the limit is a negative number, as produced
+    /// power is ([LPP-011]). This stack takes and returns magnitudes, "no more
+    /// than 6000 watts", and <see cref="PowerLimitationProfile.ToWire"/> is where
+    /// they become one.
     ///
     /// Everything else is shared, down to the rule numbers: [LPP-919] and
     /// [LPC-919] are the same sentence. So the state machine, the controllable

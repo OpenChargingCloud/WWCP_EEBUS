@@ -28,13 +28,13 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
     /// What tells "Limitation of Power Consumption" from "Limitation of Power
     /// Production".
     ///
-    /// The two specifications are the same document with three words changed.
+    /// The two specifications are the same document with a few words changed.
     /// Their scenarios are the same four, their heartbeat is the same 120
     /// seconds, their state machines are the same five states with the same
     /// twelve transitions - the rule numbers even match, [LPC-919] and
     /// [LPP-919] being the same sentence. What differs is the direction of the
-    /// energy, the name of the failsafe configuration key, and which nominal
-    /// maximum is reported.
+    /// energy and with it the sign of the limit, the name of the failsafe
+    /// configuration key, and which nominal maximum is reported.
     ///
     /// Writing that twice would mean writing a normative state machine twice,
     /// which is how two implementations of one rule drift apart. So it is
@@ -93,6 +93,40 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.LimitationOfPower
                Description.LimitCategory  == LoadControlCategoryType.Obligation                  &&
                Description.LimitDirection == Direction                                           &&
                Description.ScopeType      == ScopeTypeType.ActivePowerLimit;
+
+
+        /// <summary>
+        /// A limit as it is written on the wire.
+        ///
+        /// Everywhere in this stack a limit is a magnitude: "no more than 6000
+        /// watts", in the direction the use case is about. On the wire it carries
+        /// the sign of that direction, and there producing is negative: the
+        /// active power production limit is always lower than or equal to zero
+        /// ([LPP-011]).
+        ///
+        /// Only the limit does. The failsafe limit and the nominal maximum of
+        /// both use cases are never below zero, their names say the direction
+        /// ([LPC-010], [LPP-010]).
+        /// </summary>
+        /// <param name="Magnitude">A limit in watts.</param>
+        public Decimal ToWire(Decimal Magnitude)
+
+            => Direction == EnergyDirectionType.Produce
+                   ? 0 - Magnitude
+                   : Magnitude;
+
+
+        /// <summary>
+        /// The magnitude of a limit which was read from the wire. It is below
+        /// zero when the limit has the sign of the other direction, which section
+        /// 2.2 has a controllable system refuse.
+        /// </summary>
+        /// <param name="Value">A limit as it was read.</param>
+        public Decimal FromWire(Decimal Value)
+
+            => Direction == EnergyDirectionType.Produce
+                   ? 0 - Value
+                   : Value;
 
 
         /// <summary>
