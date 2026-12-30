@@ -246,10 +246,14 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
         #endregion
 
-        #region CloseMessage_Roundtrip()
+        #region CloseMessage_Roundtrip(Reason)
 
+        /// <summary>
+        /// All reasons, as ship-go sends "unspecific" when it closes one of two
+        /// connections, and a close nobody understands is not confirmed.
+        /// </summary>
         [Test]
-        public void CloseMessage_Roundtrip()
+        public void CloseMessage_Roundtrip([Values] ConnectionCloseReasons Reason)
         {
 
             var message = Roundtrip(
@@ -257,7 +261,7 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
                                   new ConnectionClose(
                                       ConnectionClosePhases.Announce,
                                       MaxTime:  60000,
-                                      Reason:   ConnectionCloseReasons.RemovedConnection
+                                      Reason:   Reason
                                   )
                               )
                           ) as SHIPCloseMessage;
@@ -268,7 +272,7 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
                 Assert.That(message!.MessageType,               Is.EqualTo(SHIPMessageTypes.END));
                 Assert.That(message!.ConnectionClose.Phase,     Is.EqualTo(ConnectionClosePhases.Announce));
                 Assert.That(message!.ConnectionClose.MaxTime,   Is.EqualTo(60000));
-                Assert.That(message!.ConnectionClose.Reason,    Is.EqualTo(ConnectionCloseReasons.RemovedConnection));
+                Assert.That(message!.ConnectionClose.Reason,    Is.EqualTo(Reason));
             });
 
         }

@@ -49,6 +49,17 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
     public class SPINEOverSHIPTests
     {
 
+        #region Data
+
+        /// <summary>
+        /// How long the device with the smaller SKI waits for the other one to
+        /// resolve a double connection: these sockets are real, and so is the
+        /// waiting. That it is 3 seconds otherwise is tested in SHIPNodeTests.
+        /// </summary>
+        private static readonly TimeSpan  doubleConnection  = TimeSpan.FromMilliseconds(500);
+
+        #endregion
+
         #region (class) Peer
 
         /// <summary>
@@ -78,7 +89,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
                 Assert.That(SHIPCertificates.TryGetSKI(Certificate, out var ski, out var error), Is.True, error);
 
                 SKI          = ski;
-                Node         = new SHIPNode(SKI, SHIP_Id.Parse(Name), TrustStore);
+                Node         = new SHIPNode(SKI, SHIP_Id.Parse(Name), TrustStore, Timeouts: SHIPTimeouts.Default with { DoubleConnection = doubleConnection });
                 Endpoint     = new SHIPWebSocketEndpoint(Node, Certificate, IPPort.Parse(0), IPAddress: IPvXAddress.Localhost);
                 Device       = new SPINELocalDevice($"d:_i:19667_{Name}", DeviceType);
                 SPINE        = new SPINEOverSHIP(Node, Device);
@@ -298,6 +309,56 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
             await Connect(Times: 2);
 
             Assert.That(hems.Errors.Concat(evse.Errors), Is.Empty);
+
+        }
+
+        #endregion
+
+        #region BothConnectToEachOther_AndOneConnectionIsLeft(AtTheSameTime)
+
+        /// <summary>
+        /// Both devices connect to each other, one after the other or at the same
+        /// time. Whichever connection is kept, it is the same one on both sides,
+        /// and the two know each other through it.
+        /// </summary>
+        [Test]
+        [Repeat(3)]
+        public async Task BothConnectToEachOther_AndOneConnectionIsLeft([Values] Boolean AtTheSameTime)
+        {
+
+            await hems.Endpoint.StartAsync();
+
+            if (AtTheSameTime)
+                await Task.WhenAll(
+                          hems.Endpoint.ConnectToAsync("localhost", evse.Endpoint.TCPPort),
+                          evse.Endpoint.ConnectToAsync("localhost", hems.Endpoint.TCPPort)
+                      );
+
+            else
+            {
+                await Connect();
+                await evse.Endpoint.ConnectToAsync("localhost", hems.Endpoint.TCPPort);
+            }
+
+            Boolean OneIsLeft()
+
+                => hems.Node.Connections.ToArray() is [ { IsCompleted: true } ours   ] &&
+                   evse.Node.Connections.ToArray() is [ { IsCompleted: true } theirs ] &&
+                   ours.Role != theirs.Role                                            &&
+                   hems.Device.RemoteDeviceForSKI(evse.SKI.ToString())?.Entity([ 1 ]) is not null &&
+                   evse.Device.RemoteDeviceForSKI(hems.SKI.ToString())?.Entity([ 1 ]) is not null;
+
+            String State()
+
+                => $"HEMS: {String.Join(", ", hems.Node.Connections.Select(connection => $"{connection.Role} {connection.State}"))}; " +
+                   $"EVSE: {String.Join(", ", evse.Node.Connections.Select(connection => $"{connection.Role} {connection.State}"))}";
+
+            await Eventually(OneIsLeft, () => $"There is no common connection. {State()}");
+
+            // Longer than the one with the smaller SKI waits for the other.
+            await Task.Delay(2 * doubleConnection);
+
+            Assert.That(OneIsLeft(), Is.True, $"It did not stay that way. {State()}");
 
         }
 

@@ -72,6 +72,10 @@ namespace cloud.charging.open.protocols.EEBUS
             switch (Text.Trim())
             {
 
+                case "unspecific":
+                    ConnectionCloseReason = ConnectionCloseReasons.Unspecific;
+                    return true;
+
                 case "removedConnection":
                     ConnectionCloseReason = ConnectionCloseReasons.RemovedConnection;
                     return true;

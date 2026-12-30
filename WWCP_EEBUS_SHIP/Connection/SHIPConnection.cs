@@ -239,6 +239,10 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
             try
             {
 
+                // A more recent connection may have replaced this one already.
+                if (IsClosed)
+                    return;
+
                 switch (Role)
                 {
 
@@ -639,6 +643,47 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                       );
 
                 await CloseTransportAsync(Reason?.AsText(), null, CancellationToken);
+
+            }
+            finally
+            {
+                processingLock.Release();
+            }
+
+        }
+
+        #endregion
+
+        #region (internal) RetireAsync(CancellationToken = default)
+
+        /// <summary>
+        /// Close this connection, because there is another one to the same
+        /// communication partner (SHIP TS 1.0.1, chapter 12.2.2).
+        ///
+        /// Within the data exchange this is announced, with the reason
+        /// "unspecific": "removedConnection" would tell the partner that it is no
+        /// longer known here. Before that there is nothing to terminate, and the
+        /// network connection is just closed. ship-go does the same.
+        /// </summary>
+        /// <param name="CancellationToken">An optional cancellation token.</param>
+        internal async Task RetireAsync(CancellationToken CancellationToken = default)
+        {
+
+            if (State == SHIPMessageExchangeStates.SmeStateComplete)
+            {
+                await CloseAsync(ConnectionCloseReasons.Unspecific, CancellationToken);
+                return;
+            }
+
+            await processingLock.WaitAsync(CancellationToken);
+
+            try
+            {
+
+                StopTimer();
+
+                if (!IsClosed)
+                    await CloseTransportAsync("double connection", CancellationToken);
 
             }
             finally

@@ -133,7 +133,18 @@ namespace cloud.charging.open.protocols.EEBUS.SPINE
 
                 // A partner which comes back gets a clean start: its old
                 // subscriptions have to be gone before it asks for new ones.
-                await Previous;
+                if (!Previous.IsCompleted)
+                {
+
+                    await Previous;
+
+                    // Of two connections to the same partner the other one was
+                    // kept, and by now that one has ended as well. This one never
+                    // was in use, so there is nobody to be greeted.
+                    if (Connection.IsClosed)
+                        return;
+
+                }
 
                 SPINERemoteDevice? remoteDevice = null;
                 var                discovery    = Task.CompletedTask;

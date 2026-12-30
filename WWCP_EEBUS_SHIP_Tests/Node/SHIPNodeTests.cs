@@ -62,6 +62,12 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
                     AutoAccept,
                     TimeProvider: timeProvider);
 
+        private static Task<SHIPConnection?> Open(SHIPNode Node, SHIPRoles Role, SKI RemoteSKI, ISHIPTransport Transport)
+
+            => Role == SHIPRoles.Client
+                   ? Node.ConnectAsync(RemoteSKI, Transport)
+                   : Node.AcceptAsync (RemoteSKI, Transport);
+
         #endregion
 
 
@@ -110,69 +116,208 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
         #endregion
 
-        #region KeepThisConnection_ResolvesDoubleConnectionsBySKI()
+        #region TheBiggerSKI_KeepsTheMostRecentConnection(FirstRole, SecondRole)
 
         /// <summary>
-        /// SHIP TS 1.0.1, chapter 12.2.2: a double connection is resolved by
-        /// comparing the SKI values. The connection initiated by the higher SKI
-        /// is the one that survives - the rule the Go reference implementation
-        /// and therefore every device tested against it follows.
+        /// SHIP TS 1.0.1, chapter 12.2.2: the node with the bigger SKI keeps the
+        /// most recent connection and closes the other one, whoever has opened
+        /// which.
         /// </summary>
         [Test]
-        public async Task KeepThisConnection_ResolvesDoubleConnectionsBySKI()
+        public async Task TheBiggerSKI_KeepsTheMostRecentConnection([Values] SHIPRoles FirstRole,
+                                                                    [Values] SHIPRoles SecondRole)
         {
 
-            var lowNode   = Node(lowSKI,  AutoAccept: true);
-            var highNode  = Node(highSKI, AutoAccept: true);
+            var node          = Node(highSKI, AutoAccept: true);
+            var disconnected  = 0;
 
-            // Without an existing connection everything is kept.
+            node.OnDisconnected += (_, _, _) => disconnected++;
+
+            var first         = new RecordingTransport(wire);
+            var second        = new RecordingTransport(wire);
+
+            await Open(node, FirstRole,  lowSKI, first);
+            var recent        = await Open(node, SecondRole, lowSKI, second);
+
+            if (SecondRole == SHIPRoles.Server)
+                await recent!.ReceiveAsync(new SHIPInitMessage().ToByteArray());
+
             Assert.Multiple(() => {
-                Assert.That(lowNode. KeepThisConnection(highSKI, Incoming: true),   Is.True);
-                Assert.That(highNode.KeepThisConnection(lowSKI,  Incoming: false),  Is.True);
-            });
-
-            await lowNode. AcceptAsync (highSKI, new RecordingTransport(wire));
-            await highNode.ConnectAsync(lowSKI,  new RecordingTransport(wire));
-
-            Assert.Multiple(() => {
-
-                // The node with the LOWER SKI keeps the connection which the
-                // higher one opened - and discards its own outgoing attempt.
-                Assert.That(lowNode.KeepThisConnection(highSKI, Incoming: true),   Is.True,
-                            "An incoming connection of the higher SKI wins.");
-                Assert.That(lowNode.KeepThisConnection(highSKI, Incoming: false),  Is.False,
-                            "Our own outgoing connection loses against the higher SKI.");
-
-                // Mirrored at the node with the higher SKI.
-                Assert.That(highNode.KeepThisConnection(lowSKI, Incoming: false),  Is.True,
-                            "Our own outgoing connection wins, because we have the higher SKI.");
-                Assert.That(highNode.KeepThisConnection(lowSKI, Incoming: true),   Is.False,
-                            "An incoming connection of the lower SKI loses.");
-
+                Assert.That(first. IsClosed,   Is.True);
+                Assert.That(second.IsClosed,   Is.False);
+                Assert.That(node.Connections,  Is.EqualTo(new[] { recent }));
+                Assert.That(disconnected,      Is.Zero, "The partner is still connected.");
             });
 
         }
 
         #endregion
 
-        #region SecondConnection_FromTheHigherSKI_ReplacesTheFirst()
+        #region AConnectionThePartnerDropsAtOnce_DoesNotReplaceAnother()
 
+        /// <summary>
+        /// ship-go before version 0.7 keeps the connection opened by the bigger
+        /// SKI, which is ours. It drops its own one without having said anything,
+        /// and if we had closed ours by then, nothing would be left.
+        /// </summary>
         [Test]
-        public async Task SecondConnection_FromTheHigherSKI_ReplacesTheFirst()
+        public async Task AConnectionThePartnerDropsAtOnce_DoesNotReplaceAnother()
         {
 
-            var node       = Node(lowSKI, AutoAccept: true);
+            var node          = Node(highSKI, AutoAccept: true);
+            var disconnected  = 0;
 
-            var first      = new RecordingTransport(wire);
-            var second     = new RecordingTransport(wire);
+            node.OnDisconnected += (_, _, _) => disconnected++;
 
-            await node.AcceptAsync(highSKI, first);
-            var replaced = await node.AcceptAsync(highSKI, second);
+            var transport     = new RecordingTransport(wire);
+            var ours          = await node.ConnectAsync(lowSKI, transport);
+            var theirs        = await node.AcceptAsync (lowSKI, new RecordingTransport(wire));
+
+            await theirs!.TransportClosedAsync("ignoring this connection");
+
+            timeProvider.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(50);
 
             Assert.Multiple(() => {
-                Assert.That(replaced,                       Is.Not.Null, "The incoming connection of the higher SKI has to replace the older one.");
-                Assert.That(first.IsClosed,                 Is.True,     "The older connection has to be closed.");
-                Assert.That(node.Connections.Count(),       Is.EqualTo(1));
+                Assert.That(transport.IsClosed,  Is.False);
+                Assert.That(node.Connections,    Is.EqualTo(new[] { ours }));
+                Assert.That(disconnected,        Is.Zero);
+            });
+
+        }
+
+        #endregion
+
+        #region AConnectionThePartnerKeepsSilentlyOpen_ReplacesTheOther()
+
+        /// <summary>
+        /// The fork of ship-go which evcc maintains says nothing on its second
+        /// connection, but waits up to 3 seconds for us to close the first one.
+        /// </summary>
+        [Test]
+        public async Task AConnectionThePartnerKeepsSilentlyOpen_ReplacesTheOther()
+        {
+
+            var node       = Node(highSKI, AutoAccept: true);
+            var transport  = new RecordingTransport(wire);
+
+            await node.ConnectAsync(lowSKI, transport);
+            var theirs     = await node.AcceptAsync(lowSKI, new RecordingTransport(wire));
+
+            Assert.That(transport.IsClosed,        Is.False, "The partner may still drop its new one.");
+
+            timeProvider.Advance(TimeSpan.FromSeconds(1.1));
+
+            Assert.That(() => transport.IsClosed,  Is.True.After(5000, 10));
+            Assert.That(node.Connections,          Is.EqualTo(new[] { theirs }));
+
+        }
+
+        #endregion
+
+        #region TheSmallerSKI_LeavesTheDecisionToTheOther(FirstRole, SecondRole)
+
+        /// <summary>
+        /// The node with the smaller SKI uses the most recent connection as well,
+        /// but closes nothing for 3 seconds: the other one has to decide. Only
+        /// when it does not, the older connection is closed here.
+        /// </summary>
+        [Test]
+        public async Task TheSmallerSKI_LeavesTheDecisionToTheOther([Values] SHIPRoles FirstRole,
+                                                                    [Values] SHIPRoles SecondRole)
+        {
+
+            var node    = Node(lowSKI, AutoAccept: true);
+
+            var first   = new RecordingTransport(wire);
+            var second  = new RecordingTransport(wire);
+
+            await Open(node, FirstRole,  highSKI, first);
+            var recent  = await Open(node, SecondRole, highSKI, second);
+
+            timeProvider.Advance(TimeSpan.FromSeconds(2.9));
+
+            Assert.Multiple(() => {
+                Assert.That(first. IsClosed,   Is.False, "It is not up to us, yet.");
+                Assert.That(second.IsClosed,   Is.False);
+                Assert.That(node.Connections,  Is.EqualTo(new[] { recent }));
+            });
+
+            timeProvider.Advance(TimeSpan.FromSeconds(0.2));
+
+            Assert.That(() => first.IsClosed,  Is.True.After(5000, 10), "The other one did nothing, so it is up to us.");
+
+            Assert.Multiple(() => {
+                Assert.That(second.IsClosed,   Is.False);
+                Assert.That(node.Connections,  Is.EqualTo(new[] { recent }));
+            });
+
+        }
+
+        #endregion
+
+        #region TheSmallerSKI_FollowsTheDecisionForTheOlderConnection()
+
+        /// <summary>
+        /// Which connection is the more recent one may look different from the
+        /// other end. When the partner closes the one we have just begun to use,
+        /// it has kept the other one, and so do we.
+        /// </summary>
+        [Test]
+        public async Task TheSmallerSKI_FollowsTheDecisionForTheOlderConnection()
+        {
+
+            var node          = Node(lowSKI, AutoAccept: true);
+            var disconnected  = 0;
+
+            node.OnDisconnected += (_, _, _) => disconnected++;
+
+            var first         = new RecordingTransport(wire);
+            var older         = await node.AcceptAsync (highSKI, first);
+            var recent        = await node.ConnectAsync(highSKI, new RecordingTransport(wire));
+
+            await recent!.TransportClosedAsync("double connection");
+
+            timeProvider.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(50);
+
+            Assert.Multiple(() => {
+                Assert.That(node.Connections,  Is.EqualTo(new[] { older }));
+                Assert.That(first.IsClosed,    Is.False, "It is the only one which is left.");
+                Assert.That(disconnected,      Is.Zero,  "The partner was connected all the time.");
+            });
+
+            await older!.TransportClosedAsync("gone");
+
+            Assert.That(disconnected,          Is.EqualTo(1));
+
+        }
+
+        #endregion
+
+        #region Disconnecting_ClosesBothConnections()
+
+        [Test]
+        public async Task Disconnecting_ClosesBothConnections()
+        {
+
+            var node          = Node(lowSKI, AutoAccept: true);
+            var disconnected  = 0;
+
+            node.OnDisconnected += (_, _, _) => disconnected++;
+
+            var first         = new RecordingTransport(wire);
+            var second        = new RecordingTransport(wire);
+
+            await node.AcceptAsync(highSKI, first);
+            await node.AcceptAsync(highSKI, second);
+            await node.DisconnectAsync(highSKI);
+
+            Assert.Multiple(() => {
+                Assert.That(first. IsClosed,   Is.True);
+                Assert.That(second.IsClosed,   Is.True);
+                Assert.That(node.Connections,  Is.Empty);
+                Assert.That(disconnected,      Is.EqualTo(1));
             });
 
         }
@@ -214,31 +359,6 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
             await lost.CloseAsync();
 
             Assert.That(node.Connections, Is.EqualTo(new[] { next }));
-
-        }
-
-        #endregion
-
-        #region SecondConnection_FromTheLowerSKI_IsRefused()
-
-        [Test]
-        public async Task SecondConnection_FromTheLowerSKI_IsRefused()
-        {
-
-            var node    = Node(highSKI, AutoAccept: true);
-
-            var first   = new RecordingTransport(wire);
-            var second  = new RecordingTransport(wire);
-
-            await node.AcceptAsync(lowSKI, first);
-            var refused = await node.AcceptAsync(lowSKI, second);
-
-            Assert.Multiple(() => {
-                Assert.That(refused,                   Is.Null,  "The incoming connection of the lower SKI has to be refused.");
-                Assert.That(second.IsClosed,           Is.True);
-                Assert.That(first.IsClosed,            Is.False, "The existing connection has to be kept.");
-                Assert.That(node.Connections.Count(),  Is.EqualTo(1));
-            });
 
         }
 

@@ -79,12 +79,23 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
         #region Data
 
+        /// <summary>
+        /// The connection to use for each communication partner: the most recent one.
+        /// </summary>
         private readonly ConcurrentDictionary<SKI, SHIPConnection>     connections   = new ();
+
+        /// <summary>
+        /// Every connection which is not closed yet, the oldest one first. There is
+        /// more than one for a communication partner only until a double connection
+        /// is resolved.
+        /// </summary>
+        private readonly Dictionary<SKI, List<SHIPConnection>>         openConnections = [];
+
         private readonly ConcurrentDictionary<SKI, SHIPPairingStates>  pairingStates = new ();
 
         /// <summary>
         /// Both partners may open a connection at the same moment, and which of
-        /// the two is kept has to be decided about one of them after the other.
+        /// the two is the more recent one has to be the same for everybody here.
         /// </summary>
         private readonly Lock                                          connectionsLock = new ();
 
@@ -149,7 +160,8 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         public event Action<SHIPNode, SHIPConnection>?          OnConnected;
 
         /// <summary>
-        /// The connection to a communication partner ended.
+        /// The connection to a communication partner ended, and there is no other
+        /// one: closing the surplus one of a double connection is not reported.
         /// </summary>
         public event Action<SHIPNode, SKI, String?>?            OnDisconnected;
 
@@ -254,33 +266,29 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
         #endregion
 
-        #region KeepThisConnection(RemoteSKI, Incoming)
+        #region ResolvesDoubleConnectionsWith(RemoteSKI)
 
         /// <summary>
-        /// Decide whether a further connection to a communication partner we are
-        /// already connected to may be kept (SHIP TS 1.0.1, chapter 12.2.2).
+        /// Whether it is up to this node to resolve a double connection to the
+        /// given communication partner (SHIP TS 1.0.1, chapter 12.2.2).
         ///
-        /// The specification resolves such a double connection by comparing the
-        /// SKI values. Following the Go reference implementation - and therefore
-        /// every device tested against it - the connection *initiated by the
-        /// higher SKI* wins: an incoming connection is kept if the communication
-        /// partner has the higher SKI, an outgoing one if we have.
+        /// The node with the bigger SKI keeps the most recent connection and closes
+        /// all others. The other one waits for that, and only cleans up itself when
+        /// nothing has happened after 3 seconds. Who has opened which connection
+        /// does not matter.
+        ///
+        /// ship-go before version 0.7 had another rule, and kept the connection
+        /// opened by the bigger SKI. Such a partner drops a surplus connection of
+        /// its own before it has said anything on it. If we had closed the older
+        /// one by then, both would be gone. Therefore an incoming connection only
+        /// replaces an older one once the partner has begun the SHIP handshake on
+        /// it - or has kept it open for a second without a word: the fork of
+        /// evcc does that, and waits for us to close the older one.
         /// </summary>
         /// <param name="RemoteSKI">The SKI of the communication partner.</param>
-        /// <param name="Incoming">Whether the new connection was opened by the communication partner.</param>
-        public Boolean KeepThisConnection(SKI      RemoteSKI,
-                                          Boolean  Incoming)
-        {
+        public Boolean ResolvesDoubleConnectionsWith(SKI RemoteSKI)
 
-            // No double connection at all.
-            if (!connections.ContainsKey(RemoteSKI))
-                return true;
-
-            return Incoming
-                       ? RemoteSKI > SKI
-                       : SKI       > RemoteSKI;
-
-        }
+            => SKI > RemoteSKI;
 
         #endregion
 
@@ -340,7 +348,7 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
             pairingStates[RemoteSKI] = SHIPPairingStates.Rejected;
 
-            if (connections.TryRemove(RemoteSKI, out var connection))
+            foreach (var connection in Forget(RemoteSKI))
                 await connection.CloseAsync(ConnectionCloseReasons.RemovedConnection, CancellationToken);
 
         }
@@ -360,7 +368,7 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                                           CancellationToken        CancellationToken   = default)
         {
 
-            if (connections.TryRemove(RemoteSKI, out var connection))
+            foreach (var connection in Forget(RemoteSKI))
                 await connection.CloseAsync(Reason, CancellationToken);
 
         }
@@ -389,6 +397,96 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
         #endregion
 
+
+        #region (private) Forget(RemoteSKI) / Closed(RemoteSKI, Connection) / RetireAsync(Connection) / RetireLaterAsync(RemoteSKI, Connection)
+
+        /// <summary>
+        /// Do not use any connection to the given communication partner any longer,
+        /// and return those which have to be closed.
+        /// </summary>
+        private SHIPConnection[] Forget(SKI RemoteSKI)
+        {
+            lock (connectionsLock)
+            {
+
+                connections.TryRemove(RemoteSKI, out _);
+
+                return openConnections.TryGetValue(RemoteSKI, out var open)
+                           ? [.. open]
+                           : [];
+
+            }
+        }
+
+
+        /// <summary>
+        /// A connection is closed. When it was the one in use and an older one is
+        /// still open, the communication partner has decided for that one.
+        /// </summary>
+        /// <returns>Whether this was the last connection to this communication partner.</returns>
+        private Boolean Closed(SKI             RemoteSKI,
+                               SHIPConnection  Connection)
+        {
+            lock (connectionsLock)
+            {
+
+                var open = openConnections[RemoteSKI];
+
+                open.Remove(Connection);
+
+                // Only this very connection: by the time an older one has
+                // finished closing, another one may have taken its place.
+                if (connections.TryRemove(new KeyValuePair<SKI, SHIPConnection>(RemoteSKI, Connection)) && open.Count > 0)
+                    connections[RemoteSKI] = open[^1];
+
+                if (open.Count > 0)
+                    return false;
+
+                openConnections.Remove(RemoteSKI);
+
+                return true;
+
+            }
+        }
+
+
+        /// <summary>
+        /// Close the older one of two connections. Its network connection may be
+        /// broken, which must not keep the new one from being used.
+        /// </summary>
+        private static async Task RetireAsync(SHIPConnection Connection)
+        {
+            try
+            {
+                await Connection.RetireAsync();
+            }
+            catch (Exception)
+            {
+                // It is closed nevertheless, and has said so.
+            }
+        }
+
+
+        /// <summary>
+        /// Give the communication partner, which has the bigger SKI, the time to
+        /// resolve a double connection, and do it ourselves if it does not.
+        /// </summary>
+        private async Task RetireLaterAsync(SKI             RemoteSKI,
+                                            SHIPConnection  Connection)
+        {
+
+            await Task.Delay(Timeouts.DoubleConnection, timeProvider);
+
+            if (!Connection.IsClosed &&
+                connections.TryGetValue(RemoteSKI, out var current) &&
+                !ReferenceEquals(current, Connection))
+            {
+                await RetireAsync(Connection);
+            }
+
+        }
+
+        #endregion
 
         #region (private) StartConnectionAsync(Role, RemoteSKI, Transport, BeforeStart, CancellationToken)
 
@@ -424,41 +522,62 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
             connection.OnSPINEDataReceived  += (_, datagram) => OnSPINEDataReceived?.Invoke(this, RemoteSKI, datagram);
 
             connection.OnClosed             += (closedConnection, reason) => {
-
-                // Only this very connection: by the time an older one has
-                // finished closing, another one may have taken its place.
-                connections.TryRemove(new KeyValuePair<SKI, SHIPConnection>(RemoteSKI, closedConnection));
-
-                OnDisconnected?.Invoke(this, RemoteSKI, reason);
-
+                if (Closed(RemoteSKI, closedConnection))
+                    OnDisconnected?.Invoke(this, RemoteSKI, reason);
             };
 
             #region Double connections, chapter 12.2.2
 
-            SHIPConnection? existingConnection;
-            Boolean         keepThisConnection;
+            SHIPConnection[] olderConnections;
 
             lock (connectionsLock)
             {
 
-                connections.TryGetValue(RemoteSKI, out existingConnection);
+                if (!openConnections.TryGetValue(RemoteSKI, out var open))
+                    openConnections[RemoteSKI] = open = [];
 
-                keepThisConnection = KeepThisConnection(RemoteSKI, Role == SHIPRoles.Server);
+                olderConnections        = [.. open];
+                connections[RemoteSKI]  = connection;
 
-                if (keepThisConnection)
-                    connections[RemoteSKI] = connection;
+                open.Add(connection);
 
             }
 
-            if (!keepThisConnection)
+            // Nobody waits for the older ones to be gone.
+            void RetireOlderConnections()
             {
-                await Transport.CloseAsync("An existing connection to this SHIP node is kept.", CancellationToken);
-                return null;
+                foreach (var olderConnection in olderConnections)
+                    _ = RetireAsync(olderConnection);
             }
 
-            // The new connection wins, so the older one has to go.
-            if (existingConnection is not null)
-                await existingConnection.CloseAsync(ConnectionCloseReasons.RemovedConnection, CancellationToken);
+            if (!ResolvesDoubleConnectionsWith(RemoteSKI))
+                foreach (var olderConnection in olderConnections)
+                    _ = RetireLaterAsync(RemoteSKI, olderConnection);
+
+            else if (Role == SHIPRoles.Client)
+                RetireOlderConnections();
+
+            else if (olderConnections.Length > 0)
+            {
+
+                connection.OnStateChanged += (_, state) => {
+                    if (state is SHIPMessageExchangeStates.SmeHelloState)
+                        RetireOlderConnections();
+                };
+
+                _ = RetireOlderConnectionsAfterGrace();
+
+                async Task RetireOlderConnectionsAfterGrace()
+                {
+
+                    await Task.Delay(Timeouts.DoubleConnectionGrace, timeProvider);
+
+                    if (!connection.IsClosed)
+                        RetireOlderConnections();
+
+                }
+
+            }
 
             #endregion
 

@@ -30,12 +30,16 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
     /// <param name="HelloProlongMinimum">The smallest waiting time still considered valid (chapter 13.4.4.1.3).</param>
     /// <param name="AbortDelay">How long an abort is given to reach the communication partner before the connection is closed.</param>
     /// <param name="CloseConfirm">The time a communication partner has to confirm a connection close (chapter 13.4.7).</param>
+    /// <param name="DoubleConnection">How long the SHIP node with the smaller SKI waits for the other one to resolve a double connection (chapter 12.2.2).</param>
+    /// <param name="DoubleConnectionGrace">How long the SHIP node with the bigger SKI waits for a partner which says nothing on its new connection, before it closes the older one. It has to be shorter than what the partner waits for that.</param>
     public readonly record struct SHIPTimeouts(TimeSpan  CMI,
                                                TimeSpan  HelloInit,
                                                TimeSpan  HelloProlongThresholdIncrement,
                                                TimeSpan  HelloProlongMinimum,
                                                TimeSpan  AbortDelay,
-                                               TimeSpan  CloseConfirm)
+                                               TimeSpan  CloseConfirm,
+                                               TimeSpan  DoubleConnection,
+                                               TimeSpan  DoubleConnectionGrace)
     {
 
         /// <summary>
@@ -49,7 +53,9 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                   HelloProlongThresholdIncrement:   TimeSpan.FromSeconds(30),  // chapter 13.4.4.1.3: T_hello_prolong_thr_inc
                   HelloProlongMinimum:              TimeSpan.FromSeconds(1),   // chapter 13.4.4.1.3: T_hello_prolong_min
                   AbortDelay:                       TimeSpan.FromSeconds(1),
-                  CloseConfirm:                     TimeSpan.FromSeconds(60)
+                  CloseConfirm:                     TimeSpan.FromSeconds(60),
+                  DoubleConnection:                 TimeSpan.FromSeconds(3),   // chapter 12.2.2
+                  DoubleConnectionGrace:            TimeSpan.FromSeconds(1)
               );
 
     }
