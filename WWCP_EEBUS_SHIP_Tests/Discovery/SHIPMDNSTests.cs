@@ -100,6 +100,43 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
         #endregion
 
+        #region OnlyRecordsOfOurOwn_AskForACacheFlush()
+
+        /// <summary>
+        /// The cache flush bit tells everybody to forget what others have said
+        /// about the same name. That is right for the records only we can have,
+        /// and wrong for the PTR record: "_ship._tcp.local" is a name all SHIP
+        /// nodes share, and with this bit every announcement of ours would make
+        /// the others disappear (RFC 6762, chapter 10.2).
+        /// </summary>
+        [Test]
+        public void OnlyRecordsOfOurOwn_AskForACacheFlush()
+        {
+
+            static Boolean AsksForACacheFlush(DNSRecord Record)
+            {
+
+                // The class follows the header, the name - every label with its
+                // length, and an empty one at the end - and the type.
+                var response  = SHIPMDNSMessage.CreateResponse([ Record ]);
+                var position  = 12 + Record.Name.Length + 2 + 2;
+
+                Assert.That(response[position] & 0x7F,  Is.EqualTo(0));
+                Assert.That(response[position + 1],     Is.EqualTo(1),  "The class has to be 'Internet'.");
+
+                return (response[position] & 0x80) != 0;
+
+            }
+
+            foreach (var record in AnnouncementOf(ExampleService()))
+                Assert.That(AsksForACacheFlush(record),
+                            Is.EqualTo(record.Type != DNSRecordTypes.PTR),
+                            $"The {record.Type} record");
+
+        }
+
+        #endregion
+
         #region Announcement_Roundtrip_PreservesEverything()
 
         /// <summary>

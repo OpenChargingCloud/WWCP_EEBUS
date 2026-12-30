@@ -206,8 +206,13 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                 WriteName  (bytes, record.Name);
                 WriteUInt16(bytes, (UInt16) record.Type);
 
-                // A responder is the only owner of its records (RFC 6762, chapter 10.2).
-                WriteUInt16(bytes, ClassInternet | CacheFlush);
+                // We are the only owner of our records, so whatever else is cached
+                // about them is outdated. All but the PTR record: its name is the
+                // service type, which every SHIP node on the network answers for,
+                // and flushing it would remove the others (RFC 6762, chapter 10.2).
+                WriteUInt16(bytes, record.Type == DNSRecordTypes.PTR
+                                       ? ClassInternet
+                                       : (UInt16) (ClassInternet | CacheFlush));
                 WriteUInt32(bytes, record.TimeToLive);
 
                 var rdata = new List<Byte>();

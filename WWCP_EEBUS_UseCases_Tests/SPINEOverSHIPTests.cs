@@ -79,7 +79,7 @@ namespace cloud.charging.open.protocols.EEBUS.UseCases.tests
 
                 SKI          = ski;
                 Node         = new SHIPNode(SKI, SHIP_Id.Parse(Name), TrustStore);
-                Endpoint     = new SHIPWebSocketEndpoint(Node, Certificate, IPPort.Parse(0));
+                Endpoint     = new SHIPWebSocketEndpoint(Node, Certificate, IPPort.Parse(0), IPAddress: IPvXAddress.Localhost);
                 Device       = new SPINELocalDevice($"d:_i:19667_{Name}", DeviceType);
                 SPINE        = new SPINEOverSHIP(Node, Device);
 

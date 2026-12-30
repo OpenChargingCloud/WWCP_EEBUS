@@ -18,6 +18,7 @@
 #region Usings
 
 using System.Net.Sockets;
+using System.Net.NetworkInformation;
 using System.Security.Cryptography.X509Certificates;
 
 using NUnit.Framework;
@@ -37,7 +38,9 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
     ///
     /// These tests use real sockets on the loopback interface and therefore run
     /// against the wall clock - unlike the state machine tests. They need no
-    /// multicast and no fixed port, so every test run includes them.
+    /// multicast and no fixed port, so every test run includes them. Only the
+    /// one about being reachable for others leaves the loopback interface, for
+    /// another address of this machine.
     /// </summary>
     [TestFixture]
     [Category("Loopback")]
@@ -75,8 +78,8 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
             clientNode      = new SHIPNode(clientSKI, SHIP_Id.Parse("cem-0001"),  new InMemoryTrustStore([ serverSKI ]));
 
             // Port 0 lets the operating system choose a free port.
-            serverEndpoint  = new SHIPWebSocketEndpoint(serverNode, serverCertificate, IPPort.Parse(0));
-            clientEndpoint  = new SHIPWebSocketEndpoint(clientNode, clientCertificate, IPPort.Parse(0));
+            serverEndpoint  = new SHIPWebSocketEndpoint(serverNode, serverCertificate, IPPort.Parse(0), IPAddress: IPvXAddress.Localhost);
+            clientEndpoint  = new SHIPWebSocketEndpoint(clientNode, clientCertificate, IPPort.Parse(0), IPAddress: IPvXAddress.Localhost);
 
         }
 
@@ -256,6 +259,49 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
         #endregion
 
+        #region AnEndpoint_IsReachableFromTheNetwork()
+
+        /// <summary>
+        /// Other devices connect to the address within our mDNS announcement, and
+        /// that is never a loopback one. An endpoint which only listens on
+        /// "localhost" passes every other test here and is of no use to anybody.
+        /// </summary>
+        [Test]
+        public async Task AnEndpoint_IsReachableFromTheNetwork()
+        {
+
+            var address   = NetworkInterface.GetAllNetworkInterfaces().
+                                Where         (networkInterface => networkInterface.OperationalStatus    == OperationalStatus.Up &&
+                                                                   networkInterface.NetworkInterfaceType != NetworkInterfaceType.Loopback).
+                                SelectMany    (networkInterface => networkInterface.GetIPProperties().UnicastAddresses).
+                                Select        (unicastAddress   => unicastAddress.Address).
+                                FirstOrDefault(ipAddress        => ipAddress.AddressFamily == AddressFamily.InterNetwork);
+
+            if (address is null)
+                Assert.Ignore("This machine has no IPv4 address besides its loopback ones.");
+
+            var endpoint  = new SHIPWebSocketEndpoint(serverNode, serverCertificate, IPPort.Parse(0));
+
+            try
+            {
+
+                await endpoint.StartAsync();
+
+                var connection = await clientEndpoint.ConnectToAsync(address!.ToString(), endpoint.TCPPort);
+
+                Assert.That(connection, Is.Not.Null, $"Nobody listens on {address}.");
+                Assert.That(await WaitFor(() => connection!.IsCompleted), Is.True, connection!.Error);
+
+            }
+            finally
+            {
+                await endpoint.ShutdownAsync();
+            }
+
+        }
+
+        #endregion
+
         #region SPINEDatagram_TravelsOverTheNetwork()
 
         [Test]
@@ -348,7 +394,7 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
             // A server which trusts nobody and has no pairing user interface.
             var lonelyNode      = new SHIPNode(serverSKI, SHIP_Id.Parse("evse-0002"), new InMemoryTrustStore());
-            var lonelyEndpoint  = new SHIPWebSocketEndpoint(lonelyNode, serverCertificate, IPPort.Parse(0));
+            var lonelyEndpoint  = new SHIPWebSocketEndpoint(lonelyNode, serverCertificate, IPPort.Parse(0), IPAddress: IPvXAddress.Localhost);
 
             try
             {

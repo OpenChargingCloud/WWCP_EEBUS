@@ -87,10 +87,12 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         /// <param name="Certificate">The certificate of the SHIP node, including its private key.</param>
         /// <param name="TCPPort">The TCP port to listen on; 0 chooses a free one.</param>
         /// <param name="Path">The path of the SHIP WebSocket endpoint.</param>
+        /// <param name="IPAddress">The IP address to listen on; by default all of them, as the other SHIP nodes are other machines.</param>
         public SHIPWebSocketEndpoint(SHIPNode          Node,
                                      X509Certificate2  Certificate,
-                                     IPPort?           TCPPort   = null,
-                                     String?           Path      = null)
+                                     IPPort?           TCPPort     = null,
+                                     String?           Path        = null,
+                                     IPAddress?        IPAddress   = null)
         {
 
             this.node         = Node;
@@ -99,6 +101,9 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
             this.webSocketServer = new WebSocketServer(
 
+                                       // Without an address the server would listen on "localhost",
+                                       // where no other SHIP node could ever connect to us.
+                                       IPAddress:                  IPAddress ?? IPvXAddress.Any,
                                        HTTPPort:                   TCPPort ?? IPPort.Parse(SHIPServiceInstance.DefaultPort),
 
                                        // SHIP TS 1.0.1, chapter 10.2: the sub protocol is required.
