@@ -276,6 +276,23 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         #endregion
 
 
+        #region IsResponse(ByteArray)
+
+        /// <summary>
+        /// Whether the given multicast DNS message is a response, and its records
+        /// are something its sender claims.
+        ///
+        /// A query has records as well: what its sender knows already, or the name
+        /// it would like to have and asks whether somebody else is using
+        /// (RFC 6762, chapters 7.1 and 8.1).
+        /// </summary>
+        /// <param name="ByteArray">A received UDP datagram.</param>
+        public static Boolean IsResponse(Byte[] ByteArray)
+
+            => ByteArray.Length >= 12 && (ByteArray[2] & 0x80) != 0;
+
+        #endregion
+
         #region TryParse(ByteArray, out Questions, out Records)
 
         /// <summary>

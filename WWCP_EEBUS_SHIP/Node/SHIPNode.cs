@@ -139,6 +139,12 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         public IEnumerable<SHIPConnection> Connections
             => connections.Values;
 
+        /// <summary>
+        /// The time provider driving all protocol timers.
+        /// </summary>
+        internal TimeProvider   TimeProvider
+            => timeProvider;
+
         #endregion
 
         #region Events
@@ -174,6 +180,12 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         /// A SPINE datagram was received from a communication partner.
         /// </summary>
         public event Action<SHIPNode, SKI, JObject>?            OnSPINEDataReceived;
+
+        /// <summary>
+        /// Our side wants the connection to a communication partner to end,
+        /// whether there is one at the moment or not.
+        /// </summary>
+        internal event Action<SKI>?                             OnDisconnectRequested;
 
         #endregion
 
@@ -293,6 +305,19 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         #endregion
 
 
+        #region (internal) IsConnectedTo(RemoteSKI)
+
+        /// <summary>
+        /// Whether there is a connection to the given communication partner,
+        /// however far its handshake has come.
+        /// </summary>
+        /// <param name="RemoteSKI">The SKI of a communication partner.</param>
+        internal Boolean IsConnectedTo(SKI RemoteSKI)
+
+            => connections.ContainsKey(RemoteSKI);
+
+        #endregion
+
         #region PairingStateOf   (RemoteSKI)
 
         /// <summary>
@@ -348,6 +373,8 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
             pairingStates[RemoteSKI] = SHIPPairingStates.Rejected;
 
+            OnDisconnectRequested?.Invoke(RemoteSKI);
+
             foreach (var connection in Forget(RemoteSKI))
                 await connection.CloseAsync(ConnectionCloseReasons.RemovedConnection, CancellationToken);
 
@@ -367,6 +394,8 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                                           ConnectionCloseReasons?  Reason              = null,
                                           CancellationToken        CancellationToken   = default)
         {
+
+            OnDisconnectRequested?.Invoke(RemoteSKI);
 
             foreach (var connection in Forget(RemoteSKI))
                 await connection.CloseAsync(Reason, CancellationToken);

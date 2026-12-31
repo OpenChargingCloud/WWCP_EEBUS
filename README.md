@@ -41,6 +41,16 @@ It defines data structures and message exchanges between devices.
 `SPINEOverSHIP` connects the two halves: it gives a SPINE device the connections of a `SHIPNode`,
 discovers every partner which connects, and forgets it when its connection ends.
 
+A lost connection is only opened again if the endpoint is told to keep it:
+
+```csharp
+endpoint.Reconnector.KeepConnectedTo(partnerSKI, "192.168.1.5", IPPort.Parse(4712));
+endpoint.Reconnector.KeepConnectedTo(partnerSKI);   // wherever its mDNS announcement says it is
+```
+
+The second one needs an `ISHIPDiscovery`, which is given to the endpoint and has to be searching.
+The partner has to be trusted, and disconnecting from it on purpose ends this.
+
 The SHIP/SPINE/UseCases stack is standalone: it does not know the adapter, and only builds on
 [Styx](https://github.com/Vanaheimr/Styx) and [Hermod](https://github.com/Vanaheimr/Hermod),
 which are expected as sibling checkouts, as are

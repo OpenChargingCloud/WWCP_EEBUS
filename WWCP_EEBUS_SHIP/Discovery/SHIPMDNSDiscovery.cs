@@ -225,6 +225,25 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         #endregion
 
 
+        #region ProcessMessage(Message)
+
+        /// <summary>
+        /// Learn from the given multicast DNS message, as if it had been received
+        /// while searching. Queries are ignored.
+        /// </summary>
+        /// <param name="Message">A UDP datagram.</param>
+        public void ProcessMessage(Byte[] Message)
+        {
+            if (SHIPMDNSMessage.IsResponse(Message) &&
+                SHIPMDNSMessage.TryParse(Message, out _, out var records))
+            {
+                ProcessAnnouncement(records);
+            }
+        }
+
+        #endregion
+
+
         #region (private) EnsureSocketAsync(CancellationToken)
 
         private Task EnsureSocketAsync(CancellationToken CancellationToken)
@@ -284,7 +303,7 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                         }
                     }
 
-                    if (searching)
+                    if (searching && SHIPMDNSMessage.IsResponse(received.Buffer))
                         ProcessAnnouncement(records);
 
                 }
@@ -344,6 +363,15 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
                                                           (srv.Target is null || record.Name.Equals(srv.Target, StringComparison.OrdinalIgnoreCase))).
                                         Select (record => record.Address!).
                                         ToArray();
+
+                // Not every response repeats the addresses. As long as it is the
+                // same host, nothing says that they are no longer valid.
+                if (addresses.Length == 0 &&
+                    discoveredServices.TryGetValue(instanceName, out var known) &&
+                    String.Equals(known.HostName, srv.Target, StringComparison.OrdinalIgnoreCase))
+                {
+                    addresses = [.. known.Addresses];
+                }
 
                 var service   = new SHIPServiceInstance(
                                     instanceName[..^(ServiceName.Length + 1)],

@@ -235,6 +235,76 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
         #endregion
 
+        #region AskingWhetherANameIsFree_IsNoAnnouncement()
+
+        /// <summary>
+        /// Before a SHIP node announces itself, it asks whether somebody else is
+        /// using its name. This query has its SRV and TXT record in it, but no
+        /// address (RFC 6762, chapter 8.1). The library which ship-go uses sends
+        /// it three times, right after it has answered our own query.
+        /// </summary>
+        [Test]
+        public async Task AskingWhetherANameIsFree_IsNoAnnouncement()
+        {
+
+            await using var discovery = new SHIPMDNSDiscovery();
+
+            var records       = AnnouncementOf(ExampleService()).ToArray();
+
+            // The same records, but as a query, and within the authority section.
+            var probe         = SHIPMDNSMessage.CreateResponse(records.Where(record => record.Type is DNSRecordTypes.SRV or DNSRecordTypes.TXT));
+            (probe[2], probe[3])                      = (0, 0);
+            (probe[6], probe[7], probe[8], probe[9])  = (0, 0, probe[6], probe[7]);
+
+            var discovered    = 0;
+            discovery.OnServiceDiscovered += _ => discovered++;
+
+            discovery.ProcessMessage(probe);
+
+            Assert.That(discovered,                    Is.Zero);
+            Assert.That(discovery.DiscoveredServices,  Is.Empty);
+
+            discovery.ProcessMessage(SHIPMDNSMessage.CreateResponse(records));
+            discovery.ProcessMessage(probe);
+
+            Assert.That(discovered,                    Is.EqualTo(1));
+            Assert.That(discovery.DiscoveredServices.Single().Addresses,
+                        Is.EqualTo(new[] { IPAddress.Parse("192.168.1.42") }));
+
+        }
+
+        #endregion
+
+        #region AResponseWithoutAddresses_DoesNotForgetThem()
+
+        /// <summary>
+        /// A responder may leave out the addresses. They stay what they were, as
+        /// long as it is the same host.
+        /// </summary>
+        [Test]
+        public async Task AResponseWithoutAddresses_DoesNotForgetThem()
+        {
+
+            await using var discovery = new SHIPMDNSDiscovery();
+
+            var records  = AnnouncementOf(ExampleService()).ToArray();
+
+            discovery.ProcessMessage(SHIPMDNSMessage.CreateResponse(records));
+            discovery.ProcessMessage(SHIPMDNSMessage.CreateResponse(records.Where(record => record.Type != DNSRecordTypes.A)));
+
+            Assert.That(discovery.DiscoveredServices.Single().Addresses,
+                        Is.EqualTo(new[] { IPAddress.Parse("192.168.1.42") }));
+
+            records.Single(record => record.Type == DNSRecordTypes.SRV).Target = "another-host.local";
+
+            discovery.ProcessMessage(SHIPMDNSMessage.CreateResponse(records.Where(record => record.Type != DNSRecordTypes.A)));
+
+            Assert.That(discovery.DiscoveredServices.Single().Addresses,  Is.Empty);
+
+        }
+
+        #endregion
+
         #region TryParse_GarbageDatagram_DoesNotThrow()
 
         /// <summary>

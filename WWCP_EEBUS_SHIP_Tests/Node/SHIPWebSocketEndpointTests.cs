@@ -382,6 +382,78 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP.tests
 
         #endregion
 
+        #region ABrokenNetworkConnection_IsOpenedAgainByItself()
+
+        /// <summary>
+        /// The same broken network, but this time nobody has to connect again.
+        /// </summary>
+        [Test]
+        public async Task ABrokenNetworkConnection_IsOpenedAgainByItself()
+        {
+
+            await serverEndpoint.StartAsync();
+
+            // The delays have tests of their own, which do not have to wait for them.
+            clientEndpoint = new SHIPWebSocketEndpoint(
+                                 clientNode,
+                                 clientCertificate,
+                                 IPPort.Parse(0),
+                                 IPAddress:        IPvXAddress.Localhost,
+                                 ReconnectDelays:  [ (TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(200)) ]
+                             );
+
+            using var network = new BreakableNetwork(serverEndpoint.TCPPort);
+
+            clientEndpoint.Reconnector.KeepConnectedTo(serverSKI, "localhost", network.TCPPort);
+
+            Assert.That(await WaitFor(() => clientNode.Connections.Any(connection => connection.IsCompleted)), Is.True);
+
+            var first = clientNode.Connections.Single();
+
+            network.Break();
+
+            Assert.That(await WaitFor(() => clientNode.Connections.Any(connection => connection.IsCompleted && connection != first)), Is.True);
+            Assert.That(first.IsClosed, Is.True);
+
+            // Shutting down is not a connection which was lost.
+            await clientEndpoint.ShutdownAsync();
+
+            Assert.That(clientEndpoint.Reconnector.Partners, Is.Empty);
+            Assert.That(await WaitFor(() => clientNode.Connections.Any(), TimeSpan.FromSeconds(1)), Is.False);
+
+        }
+
+        #endregion
+
+        #region SomebodyElseAtTheAddress_IsNotAccepted()
+
+        /// <summary>
+        /// An address may be given to another device by the time we call it again.
+        /// That one is trusted as well, but it is not whom we wanted.
+        /// </summary>
+        [Test]
+        public async Task SomebodyElseAtTheAddress_IsNotAccepted()
+        {
+
+            await serverEndpoint.StartAsync();
+
+            var somebody    = SKI.Parse("1234567890123456789012345678901234567890");
+
+            Assert.That(await clientEndpoint.ConnectToAsync("localhost", serverEndpoint.TCPPort, RemoteSKI: somebody),
+                        Is.Null);
+
+            Assert.That(clientNode.Connections,  Is.Empty);
+            Assert.That(serverNode.Connections,  Is.Empty);
+
+            var connection  = await clientEndpoint.ConnectToAsync("localhost", serverEndpoint.TCPPort, RemoteSKI: serverSKI);
+
+            Assert.That(connection, Is.Not.Null);
+            Assert.That(await WaitFor(() => connection!.IsCompleted), Is.True, connection!.Error);
+
+        }
+
+        #endregion
+
         #region UntrustedNode_IsNotAccepted()
 
         /// <summary>

@@ -76,6 +76,13 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         /// </summary>
         public String    Path        { get; }
 
+        /// <summary>
+        /// Keeps this SHIP node connected to the communication partners it is told
+        /// to. Nobody is called without that: <see cref="ConnectToAsync"/> is a
+        /// single attempt, and a connection which is lost stays lost.
+        /// </summary>
+        public SHIPReconnector  Reconnector   { get; }
+
         #endregion
 
         #region Constructor(s)
@@ -88,16 +95,27 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         /// <param name="TCPPort">The TCP port to listen on; 0 chooses a free one.</param>
         /// <param name="Path">The path of the SHIP WebSocket endpoint.</param>
         /// <param name="IPAddress">The IP address to listen on; by default all of them, as the other SHIP nodes are other machines.</param>
-        public SHIPWebSocketEndpoint(SHIPNode          Node,
-                                     X509Certificate2  Certificate,
-                                     IPPort?           TCPPort     = null,
-                                     String?           Path        = null,
-                                     IPAddress?        IPAddress   = null)
+        /// <param name="Discovery">Where the reconnector learns the addresses of communication partners from. Whoever has started it stops it.</param>
+        /// <param name="ReconnectDelays">How long the reconnector waits before the first, the second, ... attempt.</param>
+        public SHIPWebSocketEndpoint(SHIPNode                                      Node,
+                                     X509Certificate2                              Certificate,
+                                     IPPort?                                       TCPPort           = null,
+                                     String?                                       Path              = null,
+                                     IPAddress?                                    IPAddress         = null,
+                                     ISHIPDiscovery?                               Discovery         = null,
+                                     IReadOnlyList<(TimeSpan Min, TimeSpan Max)>?  ReconnectDelays   = null)
         {
 
             this.node         = Node;
             this.certificate  = Certificate;
             this.Path         = Path ?? SHIPServiceTXT.DefaultPath;
+
+            this.Reconnector  = new SHIPReconnector(
+                                    Node,
+                                    (remoteSKI, hostname, tcpPort, path) => ConnectToAsync(hostname, tcpPort, path, remoteSKI),
+                                    Discovery,
+                                    ReconnectDelays
+                                );
 
             this.webSocketServer = new WebSocketServer(
 
@@ -155,13 +173,15 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
         #region ShutdownAsync(Reason = null, CancellationToken = default)
 
         /// <summary>
-        /// Stop listening and close all connections.
+        /// Stop listening, do not keep any connection up, and close all of them.
         /// </summary>
         /// <param name="Reason">An optional reason.</param>
         /// <param name="CancellationToken">An optional cancellation token.</param>
         public async Task ShutdownAsync(String?            Reason              = null,
                                         CancellationToken  CancellationToken   = default)
         {
+
+            Reconnector.ReleaseAll();
 
             foreach (var connection in node.Connections.ToArray())
                 await node.DisconnectAsync(connection.RemoteSKI, CancellationToken: CancellationToken);
@@ -175,21 +195,25 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
         #endregion
 
-        #region ConnectToAsync(Hostname, TCPPort, Path = null, CancellationToken = default)
+        #region ConnectToAsync(Hostname, TCPPort, Path = null, RemoteSKI = null, CancellationToken = default)
 
         /// <summary>
         /// Open a SHIP connection to the given communication partner.
         ///
         /// Discovery is optional: a SHIP node can always be addressed directly,
         /// which is what conformance test rigs and containers rely on.
+        ///
+        /// This is one attempt. To stay connected see <see cref="Reconnector"/>.
         /// </summary>
         /// <param name="Hostname">The host name or IP address of the communication partner.</param>
         /// <param name="TCPPort">The TCP port of the communication partner.</param>
         /// <param name="Path">The path of its SHIP WebSocket endpoint.</param>
+        /// <param name="RemoteSKI">The SKI the communication partner has to have; by default whoever answers is accepted here, and it is up to the trust store.</param>
         /// <param name="CancellationToken">An optional cancellation token.</param>
         public async Task<SHIPConnection?> ConnectToAsync(String             Hostname,
                                                           IPPort             TCPPort,
                                                           String?            Path                = null,
+                                                          SKI?               RemoteSKI           = null,
                                                           CancellationToken  CancellationToken   = default)
         {
 
@@ -211,13 +235,26 @@ namespace cloud.charging.open.protocols.EEBUS.SHIP
 
                                        // The identity of the communication partner is the SKI of
                                        // its certificate, not a certificate chain (chapter 12.1).
-                                       RemoteCertificateValidator: (sender, serverCertificate, chain, client, policyErrors) =>
-                                           SHIPTLS.ValidateRemoteCertificate(
-                                               serverCertificate,
-                                               (ski, cert) => remoteSKI = ski
-                                           )
-                                               ? TLSValidationResult.Success()
-                                               : TLSValidationResult.Failed("The certificate does not identify a SHIP node!")
+                                       RemoteCertificateValidator: (sender, serverCertificate, chain, client, policyErrors) => {
+
+                                           SKI? presentedSKI = null;
+
+                                           if (!SHIPTLS.ValidateRemoteCertificate(
+                                                    serverCertificate,
+                                                    (ski, cert) => presentedSKI = ski
+                                                ))
+                                           {
+                                               return TLSValidationResult.Failed("The certificate does not identify a SHIP node!");
+                                           }
+
+                                           if (RemoteSKI.HasValue && presentedSKI != RemoteSKI)
+                                               return TLSValidationResult.Failed($"This is not the SHIP node '{RemoteSKI}', but '{presentedSKI}'!");
+
+                                           remoteSKI = presentedSKI;
+
+                                           return TLSValidationResult.Success();
+
+                                       }
 
                                    );
 
